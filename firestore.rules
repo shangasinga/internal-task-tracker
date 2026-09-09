@@ -1,0 +1,177 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function role() {
+      return getUserData().role;
+    }
+
+    // Canonical snake_case + legacy hyphen / Admin aliases
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        role() == 'super_admin' || role() == 'super-admin'
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isAuthenticated() && (
+          role() == 'admin' || role() == 'Admin'
+        )
+      );
+    }
+
+    function isTeamLead() {
+      return isAdmin() || (
+        isAuthenticated() && (
+          role() == 'team_lead' || role() == 'team-lead'
+        )
+      );
+    }
+
+    function isContributor() {
+      return isTeamLead() || (
+        isAuthenticated() && (
+          role() == 'contributor' || role() == 'team-member'
+        )
+      );
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && getUserData().isActive != false;
+    }
+
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) || isSuperAdmin();
+      allow update: if isSuperAdmin()
+        || isAdmin()
+        || (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['role', 'isActive']));
+      allow delete: if isSuperAdmin();
+    }
+
+    match /preEnrolledUsers/{email} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Canonical intake (Zapier should write here)
+    match /tasks/{taskId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser();
+      allow update: if isActiveUser() && (
+        isAdmin() || isContributor()
+      );
+      allow delete: if isSuperAdmin() || (isAdmin() && resource.data.status == 'cancelled');
+      match /activity/{eventId} {
+        allow read: if isActiveUser();
+        allow create: if isContributor();
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // Legacy Zapier intake — keep until fully migrated
+    match /requests/{requestId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser();
+      allow update: if isActiveUser() && isContributor();
+      allow delete: if isAdmin();
+      match /activity/{eventId} {
+        allow read: if isActiveUser();
+        allow create: if isContributor();
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /projects/{projectId} {
+      allow read: if isActiveUser();
+      allow create: if isAdmin();
+      allow update: if isAdmin() || isTeamLead();
+      allow delete: if isSuperAdmin();
+      match /history/{eventId} {
+        allow read: if isActiveUser();
+        allow create: if isContributor();
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /projectTasks/{taskId} {
+      allow read: if isActiveUser();
+      allow create: if isAdmin() || isTeamLead();
+      allow update: if isAdmin() || isTeamLead() || isContributor();
+      allow delete: if isAdmin();
+    }
+
+    match /projectPhases/{phaseId} {
+      allow read: if isActiveUser();
+      allow create, update: if isTeamLead();
+      allow delete: if isAdmin();
+    }
+
+    match /phaseTasks/{taskId} {
+      allow read: if isActiveUser();
+      allow create, update: if isContributor();
+      allow delete: if isAdmin();
+    }
+
+    match /comments/{commentId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser();
+      allow update, delete: if isSuperAdmin() || request.auth.uid == resource.data.author;
+    }
+
+    match /activityLogs/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isContributor();
+      allow update, delete: if false;
+    }
+
+    match /timeLogs/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && (
+        request.auth.uid == request.resource.data.userId || isAdmin()
+      );
+      allow update, delete: if isAdmin() || request.auth.uid == resource.data.userId;
+    }
+
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin();
+    }
+
+    match /org/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin();
+    }
+
+    match /webhooks/{docId} {
+      allow read: if isAdmin();
+      allow create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    match /metrics/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isContributor();
+    }
+
+    match /userAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}
