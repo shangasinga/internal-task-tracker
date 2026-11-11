@@ -10,8 +10,8 @@ import {
   deriveClassification,
   formatTicketNumber,
   normalizePriority,
-  validateTimeRequirementDays,
 } from './shared/domain';
+import { resolveIntakeDays } from './shared/intakeDays';
 import { resolveRouting, type RoutingCandidate } from './shared/routing';
 import { formIngestionSecret, readSecret } from './shared/secrets';
 
@@ -318,12 +318,11 @@ export async function processFormIngestion(
     };
   }
 
-  const daysError = validateTimeRequirementDays(payload.fields.timeRequirementRaw);
+  const { days, daysError } = resolveIntakeDays(payload.fields.timeRequirementRaw);
   const needsReview = Boolean(daysError);
   const processingStatus: 'processed' | 'needs_review' = needsReview
     ? 'needs_review'
     : 'processed';
-  const days = needsReview ? null : Number(payload.fields.timeRequirementRaw);
   const priority = normalizePriority(payload.fields.submittedPriority);
   const classification = days != null ? deriveClassification(days) : null;
   const submittedAt = payload.fields.submittedAt;

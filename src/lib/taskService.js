@@ -459,6 +459,11 @@ export async function updateIntakeTaskStatus({
   } else if (wasPaused) {
     closureData.pauseStartedAt = null;
   }
+  if (status === 'solved' && prevKey !== 'solved') {
+    closureData.solvedAt = serverTimestamp();
+  } else if (prevKey === 'solved' && status !== 'solved') {
+    closureData.solvedAt = null;
+  }
   if (prevKey === 'solved' && status === 'wip') {
     closureData.reopenedAt = new Date().toISOString();
     closureData.reopenReason = observation || '';

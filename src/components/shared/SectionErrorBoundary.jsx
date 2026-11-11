@@ -20,9 +20,14 @@ export default class SectionErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <p className="text-sm text-red-700 leading-relaxed rounded-xl border border-red-100 bg-red-50 px-4 py-4">
-          {this.props.label || 'This section'} could not be shown.
-        </p>
+        <div className={`text-sm text-red-700 leading-relaxed rounded-xl border border-red-100 bg-red-50 px-4 py-4 ${this.props.showReload ? 'm-4' : ''}`}>
+          <p>{this.props.label || 'This section'} could not be shown.</p>
+          {this.props.showReload && (
+            <button type="button" className="btn-secondary mt-3" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          )}
+        </div>
       );
     }
     return this.props.children;

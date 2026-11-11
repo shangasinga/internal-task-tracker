@@ -301,17 +301,20 @@ function Login() {
           className="relative z-10 w-full max-w-xl self-start object-contain"
         />
         <div className="relative z-10 space-y-5">
-          {highlights.map(({ icon: Icon, title, description }) => (
-            <div key={title} className="flex items-start gap-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-black/10 border border-black/15">
-                <Icon className="h-5 w-5 text-slate-950" />
+          {highlights.map((highlight) => {
+            const Icon = highlight.icon;
+            return (
+              <div key={highlight.title} className="flex items-start gap-4">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-black/10 border border-black/15">
+                  <Icon className="h-5 w-5 text-slate-950" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-950">{highlight.title}</p>
+                  <p className="text-sm text-slate-800 mt-0.5 leading-snug">{highlight.description}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-semibold text-slate-950">{title}</p>
-                <p className="text-sm text-slate-800 mt-0.5 leading-snug">{description}</p>
-              </div>
-            </div>
-          ))}
+            );
+          })}
           <p className="pt-8 text-xs text-slate-700">
             © {new Date().getFullYear()} SunKing · BMS Technologies · Internal use only
           </p>

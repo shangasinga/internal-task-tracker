@@ -2,7 +2,6 @@ import {
   doc,
   getDoc,
   setDoc,
-  writeBatch,
   increment,
   serverTimestamp,
 } from 'firebase/firestore';

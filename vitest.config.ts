@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'node',
-    include: ['packages/**/*.test.ts', 'src/**/*.test.{ts,js}'],
+    include: ['packages/**/*.test.ts', 'src/**/*.test.{ts,js}', 'functions/src/**/*.test.ts'],
   },
   resolve: {
     alias: {

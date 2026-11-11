@@ -161,6 +161,8 @@ export async function recountRequestMetrics(): Promise<{ total: number; overdue:
     'requests.byPriority.high': byPriority.high,
     'requests.byPriority.medium': byPriority.medium,
     'requests.byPriority.low': byPriority.low,
+    'requests.open': admin.firestore.FieldValue.delete(),
+    'requests.onHold': admin.firestore.FieldValue.delete(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 

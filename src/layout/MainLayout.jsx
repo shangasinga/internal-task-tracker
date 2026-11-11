@@ -13,6 +13,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../hooks/AuthContext';
 import NotificationBell from '../components/shared/NotificationBell';
+import SectionErrorBoundary from '../components/shared/SectionErrorBoundary';
 import { usePermissions } from '../hooks/usePermissions';
 import { ROLES } from '../constants/roles';
 
@@ -242,7 +243,9 @@ const MainLayout = () => {
 
         <main className="app-content">
           <div className="app-content-inner animate-fade-up">
-            <Outlet />
+            <SectionErrorBoundary label="This page" resetKey={location.pathname}>
+              <Outlet />
+            </SectionErrorBoundary>
           </div>
         </main>
 

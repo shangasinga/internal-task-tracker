@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "predeploy": ["npm run test", "npm run build"],
     "public": "dist",
     "ignore": [
       "firebase.json",
@@ -28,6 +29,7 @@
     {
       "source": "functions",
       "codebase": "default",
+      "predeploy": ["npm run test", "./node_modules/typescript/bin/tsc -p functions/tsconfig.json"],
       "ignore": [
         "node_modules",
         ".git",

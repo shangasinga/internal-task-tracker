@@ -10,7 +10,6 @@ import { db } from '../../../firebaseConfig';
 import { bumpAppMetrics, projectStatusDeltas } from './metrics';
 import {
   canonicalRequestFields,
-  getRequestStatus,
   getRequestPriority,
   getRequestDueDate,
 } from '../../utils/requestUtils';
@@ -174,7 +173,6 @@ export async function promoteRequestToProject({
     createdAt: serverTimestamp(),
   });
 
-  const oldStatus = getRequestStatus(request);
   const newStatus = 'In review';
 
   batch.update(requestRef, {

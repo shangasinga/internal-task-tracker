@@ -1,12 +1,14 @@
 /**
  * SLA reminders, deferral reviews, weekly digest (README Phase 11).
- * Bounded batches; paused statuses skip ordinary due reminders.
+ * Pages through every matching request; paused statuses skip ordinary due reminders.
  */
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
 import { getDb, admin } from './shared/admin';
+import { reminderPayload } from './shared/reminderPayload';
 
-const BATCH = 50;
+const PAGE = 100;
+const MAX_SCAN = 2000;
 const DUE_SOON_MS = 24 * 60 * 60 * 1000;
 
 function isPaused(status: string): boolean {
@@ -15,6 +17,27 @@ function isPaused(status: string): boolean {
 
 function isStopped(status: string): boolean {
   return status === 'solved' || status === 'closed';
+}
+
+async function forEachRequest(
+  base: admin.firestore.Query,
+  visit: (doc: admin.firestore.QueryDocumentSnapshot) => Promise<void>
+): Promise<number> {
+  let scanned = 0;
+  let last: admin.firestore.QueryDocumentSnapshot | undefined;
+  while (scanned < MAX_SCAN) {
+    let page = base.orderBy(admin.firestore.FieldPath.documentId()).limit(PAGE);
+    if (last) page = page.startAfter(last);
+    const snap = await page.get();
+    for (const doc of snap.docs) {
+      scanned += 1;
+      await visit(doc);
+    }
+    if (snap.size < PAGE) break;
+    last = snap.docs[snap.size - 1];
+  }
+  if (scanned >= MAX_SCAN) logger.warn('request_scan_capped', { scanned });
+  return scanned;
 }
 
 async function enqueueReminder(opts: {
@@ -55,47 +78,34 @@ export const processSlaReminders = onSchedule(
   },
   async () => {
     const now = Date.now();
-    const snap = await getDb()
-      .collection('requests')
-      .where('status', 'in', ['scoping', 'wip'])
-      .limit(BATCH)
-      .get();
-
     let created = 0;
-    for (const doc of snap.docs) {
-      const data = doc.data();
-      const status = String(data.status || '');
-      if (isPaused(status) || isStopped(status)) continue;
-      const due = data.slaDueAt as admin.firestore.Timestamp | undefined;
-      if (!due) continue;
-      const dueMs = due.toMillis();
-      const ticketNumber = String(data.ticketNumber || doc.id);
-
-      if (dueMs <= now) {
+    const scanned = await forEachRequest(
+      getDb().collection('requests').where('status', 'in', ['scoping', 'wip']),
+      async (doc) => {
+        const data = doc.data();
+        const status = String(data.status || '');
+        if (isPaused(status) || isStopped(status)) return;
+        const due = data.slaDueAt as admin.firestore.Timestamp | undefined;
+        if (!due || typeof due.toMillis !== 'function') return;
+        const dueMs = due.toMillis();
+        const ticketNumber = String(data.ticketNumber || doc.id);
+        const reminder = dueMs <= now ? 'due' : dueMs - now <= DUE_SOON_MS ? 'due_soon' : '';
+        if (!reminder) return;
         const ok = await enqueueReminder({
           requestId: doc.id,
           ticketNumber,
-          kind: 'sla.due',
-          dedupeKey: `${doc.id}:sla:due`,
-          payload: { ticketNumber, reminder: 'due' },
-        });
-        if (ok) created += 1;
-      } else if (dueMs - now <= DUE_SOON_MS) {
-        const ok = await enqueueReminder({
-          requestId: doc.id,
-          ticketNumber,
-          kind: 'sla.due_soon',
-          dedupeKey: `${doc.id}:sla:due_soon`,
-          payload: { ticketNumber, reminder: 'due_soon' },
+          kind: `sla.${reminder}`,
+          dedupeKey: `${doc.id}:sla:${reminder}:${dueMs}`,
+          payload: reminderPayload(doc.id, data, reminder, `sla.${reminder}`),
         });
         if (ok) created += 1;
       }
-    }
-    logger.info('sla_reminders', { scanned: snap.size, created });
+    );
+    logger.info('sla_reminders', { scanned, created });
   }
 );
 
-/** Daily deferral review reminders */
+/** Daily deferral review reminders (review date is a Nairobi calendar day). */
 export const processDeferralReviews = onSchedule(
   {
     schedule: 'every day 08:00',
@@ -104,42 +114,35 @@ export const processDeferralReviews = onSchedule(
     timeoutSeconds: 120,
   },
   async () => {
-    const start = new Date();
-    start.setUTCHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 1);
-
-    const snap = await getDb()
-      .collection('requests')
-      .where('status', '==', 'deferred')
-      .limit(BATCH)
-      .get();
-
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date());
     let created = 0;
-    for (const doc of snap.docs) {
-      const data = doc.data();
-      const review = data.deferralReviewDate;
-      if (!review) continue;
-      const reviewMs =
-        typeof review?.toMillis === 'function'
-          ? review.toMillis()
-          : new Date(review).getTime();
-      if (reviewMs < start.getTime() || reviewMs >= end.getTime()) continue;
-      const ticketNumber = String(data.ticketNumber || doc.id);
-      const ok = await enqueueReminder({
-        requestId: doc.id,
-        ticketNumber,
-        kind: 'sla.deferral_review',
-        dedupeKey: `${doc.id}:deferral:${start.toISOString().slice(0, 10)}`,
-        payload: { ticketNumber, reminder: 'deferral_review' },
-      });
-      if (ok) created += 1;
-    }
-    logger.info('deferral_reviews', { scanned: snap.size, created });
+    const scanned = await forEachRequest(
+      getDb().collection('requests').where('status', '==', 'deferred'),
+      async (doc) => {
+        const data = doc.data();
+        const review = data.deferralReviewDate;
+        if (!review) return;
+        const reviewDay =
+          typeof review?.toDate === 'function'
+            ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(review.toDate())
+            : String(review).slice(0, 10);
+        if (reviewDay !== today) return;
+        const ticketNumber = String(data.ticketNumber || doc.id);
+        const ok = await enqueueReminder({
+          requestId: doc.id,
+          ticketNumber,
+          kind: 'sla.deferral_review',
+          dedupeKey: `${doc.id}:deferral:${today}`,
+          payload: reminderPayload(doc.id, data, 'deferral_review', 'sla.deferral_review'),
+        });
+        if (ok) created += 1;
+      }
+    );
+    logger.info('deferral_reviews', { scanned, created });
   }
 );
 
-/** Weekly digest — Scoping snapshot + Solved in period */
+/** Weekly digest — Scoping snapshot + Solved in the last 7 days */
 export const processWeeklyDigest = onSchedule(
   {
     schedule: 'every monday 09:00',
@@ -148,27 +151,23 @@ export const processWeeklyDigest = onSchedule(
     timeoutSeconds: 180,
   },
   async () => {
-    const scoping = await getDb()
-      .collection('requests')
-      .where('status', '==', 'scoping')
-      .limit(BATCH)
-      .get();
-
-    const weekAgo = admin.firestore.Timestamp.fromMillis(
-      Date.now() - 7 * 24 * 60 * 60 * 1000
+    const scopingIds: string[] = [];
+    await forEachRequest(
+      getDb().collection('requests').where('status', '==', 'scoping'),
+      async (doc) => {
+        scopingIds.push(doc.id);
+      }
     );
-    let solvedIds: string[] = [];
-    try {
-      const solved = await getDb()
-        .collection('requests')
-        .where('status', '==', 'solved')
-        .where('solvedAt', '>=', weekAgo)
-        .limit(BATCH)
-        .get();
-      solvedIds = solved.docs.map((d) => d.id);
-    } catch {
-      solvedIds = [];
-    }
+
+    const weekAgo = admin.firestore.Timestamp.fromMillis(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const solvedSnap = await getDb()
+      .collection('requests')
+      .where('solvedAt', '>=', weekAgo)
+      .limit(MAX_SCAN)
+      .get();
+    const solvedIds = solvedSnap.docs
+      .filter((d) => String(d.data().status || '') === 'solved')
+      .map((d) => d.id);
 
     const digestKey = `digest:${new Date().toISOString().slice(0, 10)}`;
     const ref = getDb().collection('webhookOutbox').doc(digestKey);
@@ -181,9 +180,11 @@ export const processWeeklyDigest = onSchedule(
       eventType: 'digest.weekly',
       destination: 'digest',
       payload: {
-        scopingCount: scoping.size,
-        scopingIds: scoping.docs.map((d) => d.id).slice(0, 50),
-        solvedIds,
+        event: 'digest.weekly',
+        scopingCount: scopingIds.length,
+        scopingIds: scopingIds.slice(0, 50).join(', '),
+        solvedCount: solvedIds.length,
+        solvedIds: solvedIds.slice(0, 50).join(', '),
       },
       status: 'pending',
       attempts: 0,
@@ -191,7 +192,7 @@ export const processWeeklyDigest = onSchedule(
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     logger.info('weekly_digest_enqueued', {
-      scoping: scoping.size,
+      scoping: scopingIds.length,
       solved: solvedIds.length,
     });
   }

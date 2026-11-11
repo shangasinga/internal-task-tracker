@@ -3,7 +3,7 @@ import { UserPlusIcon } from "@heroicons/react/24/outline";
 import { useAuth } from "../../../../hooks/AuthContext";
 import { writeBatch, serverTimestamp, collection, doc } from "firebase/firestore";
 import { db } from "../../../../../firebaseConfig";
-import { bumpAppMetrics, bumpUserMetrics } from "../../../../lib/firestore/metrics";
+import { bumpUserMetrics } from "../../../../lib/firestore/metrics";
 import { useActiveUsers, usersToSelectOptions } from "../../../../hooks/useActiveUsers";
 import { getIntakeDocRef } from "../../../../utils/requestUtils";
 import { queueZapierEvent } from "../../../../lib/zapier";
