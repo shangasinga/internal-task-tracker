@@ -1,5 +1,8 @@
 import {
+  ADDITIONAL_TOOL_VALUES,
   IMPLEMENTATION_DOC_LIMITS,
+  MAX_ADDITIONAL_TOOLS,
+  MAX_TOOL_LINKS,
   normalizeImplementationDocumentation,
   splitMultiValues,
 } from '../constants/implementationDocs';
@@ -89,6 +92,30 @@ export function validateImplementationDocumentation(raw) {
       checkUrls(label, data[field], errors, `${platform.key}.${field}`);
     }
   }
+
+  const tools = normalized.additionalTools || [];
+  if (tools.length > MAX_ADDITIONAL_TOOLS) {
+    errors.additionalTools = `Record at most ${MAX_ADDITIONAL_TOOLS} additional tools`;
+  }
+  tools.forEach((entry, index) => {
+    const path = `additionalTools.${index}`;
+    if (!ADDITIONAL_TOOL_VALUES.includes(entry.tool)) {
+      errors[`${path}.tool`] = 'Choose a tool';
+    }
+    if (entry.tool === 'other' && !entry.customSoftwareName) {
+      errors[`${path}.customSoftwareName`] = 'Other needs a software name';
+    }
+    if (entry.links.length > MAX_TOOL_LINKS) {
+      errors[`${path}.links`] = `A tool can have at most ${MAX_TOOL_LINKS} links`;
+    }
+    entry.links.forEach((link, linkIndex) => {
+      const linkPath = `${path}.links.${linkIndex}`;
+      if (!link.label) errors[`${linkPath}.label`] = 'Each link needs a label';
+      if (!URL_RE.test(link.url)) {
+        errors[`${linkPath}.url`] = 'Each link must start with http:// or https://';
+      }
+    });
+  });
 
   return {
     isValid: Object.keys(errors).length === 0,

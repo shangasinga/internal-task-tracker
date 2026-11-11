@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   writeBatch,
   increment,
+  deleteField,
 } from 'firebase/firestore';
 import { db } from '../../firebaseConfig';
 import {
@@ -22,13 +23,15 @@ import {
 } from '../constants/catalog';
 import { normalizeIntakeDoc, checkConversionCriteria } from './taskAdapter';
 import { queueZapierEvent, notifyAssignmentZapier, notifyStatusZapier } from './zapier';
-import { getIntakeDocRef, canonicalRequestFields, getRequestStatus, getRequestPriority } from '../utils/requestUtils';
-import { requestStatusDeltas, priorityDeltas, bumpAppMetrics, bumpUserMetrics } from './firestore/metrics';
+import { getIntakeDocRef, canonicalRequestFields, getRequestStatus, getRequestPriority, preferCanonicalIntake, intakeCollectionName, slaFieldsFromDays } from '../utils/requestUtils';
+import { bumpUserMetrics } from './firestore/metrics';
 import { normalizeImplementationDocumentation } from '../constants/implementationDocs';
 import {
   validateImplementationDocumentation,
   firstImplementationDocError,
 } from '../utils/implementationDocsValidation';
+import { notifyRecipient } from './requestCollaboration';
+import { normalizeTaskStatus } from '../constants/taskConstants';
 
 export { checkConversionCriteria };
 
@@ -78,31 +81,28 @@ export async function getAppSettings() {
   return { conversionCriteria: DEFAULT_CONVERSION_CRITERIA };
 }
 
-/** Load intake from `tasks` and legacy `requests`, de-dupe by id */
+/** Load `requests` first, then legacy `tasks`. The same id stays on `requests`. */
 export async function fetchIntakeTasks(max = 500) {
-  const results = [];
-  const seen = new Set();
+  const byId = new Map();
 
   for (const colName of INTAKE_COLLECTIONS) {
     try {
       const q = query(collection(db, colName), limit(max));
       const snap = await getDocs(q);
       snap.docs.forEach((d) => {
-        if (seen.has(d.id)) return;
-        seen.add(d.id);
-        results.push(normalizeIntakeDoc(d.id, d.data(), colName));
+        const row = normalizeIntakeDoc(d.id, d.data(), colName);
+        byId.set(row.id, preferCanonicalIntake(byId.get(row.id), row));
       });
     } catch (err) {
       console.warn(`Could not read ${colName}:`, err.message);
     }
   }
 
-  results.sort((a, b) => {
+  return [...byId.values()].sort((a, b) => {
     const ta = a.createdAt?.getTime?.() || 0;
     const tb = b.createdAt?.getTime?.() || 0;
     return tb - ta;
   });
-  return results;
 }
 
 export async function createTask(taskData) {
@@ -164,119 +164,13 @@ export async function deleteTask(taskId, userId, sourceCollection = TASKS_COL) {
 }
 
 /**
- * Convert intake task → project (README §7 convertToProject).
- * Works on `tasks` or legacy `requests` via sourceCollection.
+ * Discarded in Build Pack v2 — “Project” is a derived classification only.
+ * Callers should not invoke this; kept to avoid broken imports during migration.
  */
-export async function convertToProject({
-  task,
-  userId,
-  projectManager,
-  teamMembers = [],
-  templatePhases = null,
-}) {
-  if (!task?.id) throw new Error('Invalid task');
-  if (task.isProject || task.projectId || task.linkedProjectId) {
-    throw new Error('This task is already linked to a project');
-  }
-
-  const settings = await getAppSettings();
-  const criteria = settings.conversionCriteria || DEFAULT_CONVERSION_CRITERIA;
-  const { suggest, criteriaMet } = checkConversionCriteria(task, criteria);
-  if (!suggest && criteriaMet.length === 0) {
-    // Soft gate: still allow admin convert, but surface criteria
-    console.info('Conversion criteria not met:', criteria);
-  }
-
-  const sourceCollection = task._sourceCollection || TASKS_COL;
-  const taskRef = doc(db, sourceCollection, task.id);
-  const batch = writeBatch(db);
-  const projectRef = doc(collection(db, PROJECTS_COL));
-
-  const name = task.title || generateTitle(task.description);
-  batch.set(projectRef, {
-    name,
-    projectName: name,
-    description: task.description || '',
-    projectDescription: task.description || '',
-    originalTaskId: task.id,
-    originRequestId: task.id,
-    status: 'active',
-    projectStatus: 'Open',
-    phase: 'planning',
-    projectManager: projectManager || task.assignedTo || userId,
-    teamMembers: [
-      projectManager || task.assignedTo || userId,
-      ...teamMembers.filter((id) => id !== projectManager),
-    ].filter(Boolean),
-    projectLeads: [projectManager || task.assignedTo].filter(Boolean),
-    projectMembers: teamMembers,
-    startDate: serverTimestamp(),
-    projectStartDate: new Date().toISOString().slice(0, 10),
-    targetEndDate: task.dueDate || null,
-    projectDueDate: task.dueDate
-      ? new Date(task.dueDate).toISOString().slice(0, 10)
-      : '',
-    systemsInvolved: task.systemsInvolved || [],
-    departments: task.department ? [task.department] : [],
-    countries: task.countries || [],
-    stats: {
-      phaseCount: 0,
-      openPhases: 0,
-      completedPhases: 0,
-      overduePhases: 0,
-      taskCount: 0,
-    },
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    addedBy: userId,
-  });
-
-  batch.update(taskRef, {
-    isProject: true,
-    projectId: projectRef.id,
-    linkedProjectId: projectRef.id,
-    status: 'approved',
-    request_status: 'Approved',
-    triageSize: 'large',
-    suggestConversion: false,
-    conversionCriteriaMet: criteriaMet,
-    promotedAt: serverTimestamp(),
-    promotedBy: userId,
-    updatedAt: serverTimestamp(),
-  });
-
-  // Optional starter project task
-  const ptRef = doc(collection(db, PROJECT_TASKS_COL));
-  batch.set(ptRef, {
-    projectId: projectRef.id,
-    title: 'Kickoff / planning',
-    description: 'Initial planning checklist from converted task',
-    assignedTo: projectManager || task.assignedTo || null,
-    status: 'new',
-    dueDate: task.dueDate || null,
-    estimatedHours: task.estimatedHours || 0,
-    actualHours: 0,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  if (templatePhases?.length) {
-    // reserved for phase template expansion
-  }
-
-  await batch.commit();
-  await logActivity('task', task.id, 'converted', userId, {
-    projectId: projectRef.id,
-    projectName: name,
-    criteriaMet,
-  });
-  await queueZapierEvent('task_converted', {
-    taskId: task.id,
-    projectId: projectRef.id,
-    projectName: name,
-  });
-
-  return { projectId: projectRef.id, projectName: name };
+export async function convertToProject() {
+  throw new Error(
+    'Convert-to-project is removed. Use classification=project (30–90 day time requirement).'
+  );
 }
 
 export async function addComment(comment) {
@@ -325,37 +219,139 @@ export async function getComments(entityId, entityType = 'task') {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-/** One-shot activity feed for intake task panel (bounded reads). */
-export async function fetchIntakeActivity(row, maxItems = 20) {
-  if (!row?.id) return [];
-  try {
-    const parentRef = getIntakeDocRef(db, row);
-    const q = query(
-      collection(parentRef, 'activity'),
-      orderBy('timestamp', 'desc'),
-      limit(maxItems)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch {
+function activityTime(item) {
+  const stamp = item?.timestamp || item?.createdAt;
+  if (typeof stamp?.toMillis === 'function') {
     try {
-      const parentRef = getIntakeDocRef(db, row);
-      const snap = await getDocs(collection(parentRef, 'activity'));
-      return snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => {
-          const ta = a.timestamp?.toMillis?.() || 0;
-          const tb = b.timestamp?.toMillis?.() || 0;
-          return tb - ta;
-        })
-        .slice(0, maxItems);
+      return stamp.toMillis();
     } catch {
-      return [];
+      return 0;
     }
+  }
+  if (stamp instanceof Date) return stamp.getTime() || 0;
+  if (typeof stamp?.seconds === 'number') return stamp.seconds * 1000;
+  const parsed = Date.parse(typeof stamp === 'string' ? stamp : '');
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mapAuditEvent(d) {
+  const data = d.data() || {};
+  const eventType = data.eventType || '';
+  const change = Array.isArray(data.changes)
+    ? data.changes.find((entry) => entry.field === 'assignment')
+    : null;
+  if (eventType === 'request.created') {
+    return {
+      id: `audit-${d.id}`,
+      type: 'created',
+      user: data.actorEmail || 'System',
+      notes: data.reason || '',
+      timestamp: data.createdAt,
+    };
+  }
+  if (eventType === 'request.assigned' || eventType === 'request.reassigned') {
+    return {
+      id: `audit-${d.id}`,
+      type: 'assignment',
+      assigned_to: change?.newValue || '',
+      assigned_by: data.actorEmail || '',
+      user: data.actorEmail || '',
+      notes: data.reason || '',
+      timestamp: data.createdAt,
+    };
+  }
+  return {
+    id: `audit-${d.id}`,
+    type: eventType || 'event',
+    user: data.actorEmail || '',
+    notes: data.reason || '',
+    timestamp: data.createdAt,
+  };
+}
+
+function mapCommunication(d) {
+  const data = d.data() || {};
+  return {
+    id: `comm-${d.id}`,
+    type: 'communication',
+    kind: data.kind || 'follow_up',
+    subject: data.subject || '',
+    status: data.status || '',
+    notes: data.errorMessage || '',
+    user: data.createdBy || '',
+    timestamp: data.createdAt,
+  };
+}
+
+async function readSubcollection(parentRef, name) {
+  const snap = await getDocs(collection(parentRef, name));
+  return snap.docs;
+}
+
+/** One extra activity read so events saved on the legacy copy still show. */
+async function readSiblingActivity(row) {
+  const id = row?.id;
+  if (!id) return [];
+  const sibling = intakeCollectionName(row) === 'requests' ? 'tasks' : 'requests';
+  try {
+    const snap = await getDocs(collection(doc(db, sibling, id), 'activity'));
+    return snap.docs.map((d) => ({ id: `legacy-${d.id}`, ...d.data() }));
+  } catch {
+    return [];
   }
 }
 
-export async function assignIntakeTask({ row, assignedTo, assignedBy, notes = '', supportedBy = '', currentUserEmail }) {
+/** Workflow activity, audit events, and messages, newest first. */
+export async function fetchIntakeActivity(row, maxItems = 200) {
+  if (!row?.id) return [];
+  const parentRef = getIntakeDocRef(db, row);
+  const [activityDocs, auditDocs, commDocs, siblingActivity] = await Promise.all([
+    readSubcollection(parentRef, 'activity'),
+    readSubcollection(parentRef, 'auditEvents'),
+    readSubcollection(parentRef, 'communications'),
+    readSiblingActivity(row),
+  ]);
+  return [
+    ...activityDocs.map((d) => ({ id: d.id, ...d.data() })),
+    ...auditDocs.map(mapAuditEvent),
+    ...commDocs.map(mapCommunication),
+    ...siblingActivity,
+  ]
+    .filter((item) => item && typeof item === 'object')
+    .sort((a, b) => activityTime(b) - activityTime(a))
+    .slice(0, maxItems);
+}
+
+function categoryFields(categoryTag, categoryName) {
+  const tag = String(categoryTag || '').trim().toLowerCase();
+  if (!tag || tag === 'other') {
+    return { categoryTag: deleteField(), categoryName: deleteField() };
+  }
+  return {
+    categoryTag: tag,
+    categoryName: String(categoryName || tag).trim(),
+  };
+}
+
+export async function saveRequestCategory({ row, categoryTag, categoryName, currentUserEmail }) {
+  const requestRef = getIntakeDocRef(db, row);
+  await updateDoc(requestRef, {
+    ...categoryFields(categoryTag, categoryName),
+    updated_at: serverTimestamp(),
+    updated_by: currentUserEmail || '',
+  });
+}
+
+export async function assignIntakeTask({
+  row,
+  assignedTo,
+  assignedBy,
+  notes = '',
+  supportedBy = '',
+  currentUserEmail,
+  categoryTag,
+  categoryName,
+}) {
   const requestRef = getIntakeDocRef(db, row);
   const assigneeData = {
     assigned_to: assignedTo,
@@ -364,6 +360,7 @@ export async function assignIntakeTask({ row, assignedTo, assignedBy, notes = ''
     supported_by: supportedBy,
     assigned_date: serverTimestamp(),
     updated_at: serverTimestamp(),
+    ...categoryFields(categoryTag, categoryName),
   };
   const batch = writeBatch(db);
   batch.set(requestRef, assigneeData, { merge: true });
@@ -372,11 +369,20 @@ export async function assignIntakeTask({ row, assignedTo, assignedBy, notes = ''
     type: 'assignment',
     assigned_to: assignedTo,
     assigned_by: assigneeData.assigned_by,
+    notes: notes || '',
     user: currentUserEmail || '',
     timestamp: serverTimestamp(),
   });
   bumpUserMetrics(batch, assignedTo, { totalAssigned: 1 });
   await batch.commit();
+  await notifyRecipient({
+    recipientEmail: assignedTo,
+    title: `Assigned ${row.ticketNumber || row.row_id || 'a request'}`,
+    body: notes || 'You were assigned this request.',
+    requestId: row.id,
+    ticketNumber: row.ticketNumber || row.row_id || '',
+    actorEmail: currentUserEmail,
+  });
 
   // Fire legacy assignment Catch Hook with a flat, Zapier-safe payload
   try {
@@ -404,12 +410,15 @@ export async function updateIntakeTaskStatus({
   observation,
   currentUserEmail,
   implementationDocumentation,
+  deferralReviewDate,
 }) {
   const requestRef = getIntakeDocRef(db, row);
   const prevStatus = getRequestStatus(row);
   const prevPriority = getRequestPriority(row);
+  const days = Number.parseInt(String(estimatedClosureDays ?? '').trim(), 10);
   const closureData = {
-    estimated_closure_days: estimatedClosureDays,
+    estimated_closure_days: Number.isInteger(days) ? days : null,
+    timeRequirementDays: Number.isInteger(days) ? days : null,
     estimated_closure_date: estimatedClosureDate,
     request_status: status,
     request_priority: priority,
@@ -422,6 +431,9 @@ export async function updateIntakeTaskStatus({
     updated_at: serverTimestamp(),
     updated_by: currentUserEmail || '',
   };
+  if (status === 'scoping' || status === 'wip') {
+    Object.assign(closureData, slaFieldsFromDays(row, estimatedClosureDays));
+  }
 
   if (implementationDocumentation !== undefined) {
     const { isValid, errors, normalized } = validateImplementationDocumentation(
@@ -433,6 +445,25 @@ export async function updateIntakeTaskStatus({
     closureData.implementationDocumentation = normalized;
   }
 
+  const prevKey = normalizeTaskStatus(prevStatus);
+  const pausing = status === 'on_hold' || status === 'deferred';
+  const wasPaused = prevKey === 'on_hold' || prevKey === 'deferred';
+  if (pausing) {
+    closureData.pauseStartedAt = serverTimestamp();
+    closureData.statusBeforePause = prevKey;
+    if (status === 'on_hold') closureData.onHoldReason = observation || '';
+    if (status === 'deferred') {
+      closureData.deferralReason = observation || '';
+      if (deferralReviewDate) closureData.deferralReviewDate = deferralReviewDate;
+    }
+  } else if (wasPaused) {
+    closureData.pauseStartedAt = null;
+  }
+  if (prevKey === 'solved' && status === 'wip') {
+    closureData.reopenedAt = new Date().toISOString();
+    closureData.reopenReason = observation || '';
+  }
+
   const batch = writeBatch(db);
   batch.set(requestRef, canonicalRequestFields(closureData), { merge: true });
   const activityRef = doc(collection(requestRef, 'activity'));
@@ -442,14 +473,11 @@ export async function updateIntakeTaskStatus({
     toStatus: status,
     fromPriority: prevPriority,
     toPriority: priority,
+    observation: observation || '',
+    estimated_closure_days: Number.isInteger(days) ? days : null,
     user: currentUserEmail || '',
     timestamp: serverTimestamp(),
   });
-  const metricDeltas = {
-    ...requestStatusDeltas(prevStatus, status),
-    ...priorityDeltas(prevPriority, priority),
-  };
-  bumpAppMetrics(batch, metricDeltas);
   const assignee = row.assigned_to || row.assignedTo;
   if (assignee) {
     if (status === 'done' && prevStatus !== 'done' && prevStatus !== 'Done') {
@@ -463,6 +491,14 @@ export async function updateIntakeTaskStatus({
     }
   }
   await batch.commit();
+  await notifyRecipient({
+    recipientEmail: assignee,
+    title: `${row.ticketNumber || row.row_id || 'Request'} is now ${status}`,
+    body: observation || `Status updated from ${prevStatus} to ${status}.`,
+    requestId: row.id,
+    ticketNumber: row.ticketNumber || row.row_id || '',
+    actorEmail: currentUserEmail,
+  });
 
   // Fire legacy status Catch Hook — never spread Firestore FieldValues into Zapier
   try {

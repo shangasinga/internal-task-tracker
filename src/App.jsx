@@ -1,30 +1,21 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './layout/MainLayout';
 import Dashboard from './features/dashboard/Dashboard';
 import MyWork from './features/dashboard/MyWork';
-import PhasesList from './features/tasks/pages/tasks';
 import Settings from './features/settings/pages/settings';
-import CreatePhase from './features/tasks/pages/createTask';
-import NewProjects from './features/projects/pages/createProject';
-import Projects from './features/projects/pages/projects';
-import ProjectHub from './features/projects/pages/ProjectHub';
-import ProjectTasks from './features/subTasks/pages/subTasks';
-import CreateProjectTask from './features/subTasks/pages/createSubTask';
 import Login from './features/auth/pages/Login';
 import ProtectedRoutes from './features/auth/services/ProtectedRoutes';
 import AccountDisabledRoute from './features/auth/services/AccountDisabledRoute';
 import Unauthorized from './features/auth/components/Unauthorized';
 import RoleProtectedRoutes from './features/auth/services/roleProtectedRoute';
 import TaskList from './features/requests/pages/requestsList';
-import RequestsSLA from './features/requests/pages/requestsSLA';
-import SLABreached from './features/requests/pages/SlaBreached';
-import RequestsDashboard from './features/requests/pages/dashboardRequests';
+import ProjectsView from './features/requests/pages/ProjectsView';
 import { ROLES } from './constants/roles';
 
-const MANAGER_ROLES = [ROLES.SUPER_ADMIN, ROLES.ADMIN, 'Admin', 'super-admin', 'admin'];
-const LEAD_ROLES = [...MANAGER_ROLES, ROLES.TEAM_LEAD, 'team-lead', 'team_lead'];
-const CREATE_ROLES = [...LEAD_ROLES, ROLES.CONTRIBUTOR, 'team-member', 'contributor'];
-
+/**
+ * v2 IA (README §14): Requests, My Work, Projects (classification filter),
+ * Dashboard, Administration. Project hub / phases / WP Kanban removed.
+ */
 function App() {
   return (
     <Routes>
@@ -43,49 +34,31 @@ function App() {
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="my-work" element={<MyWork />} />
-        <Route path="projects" element={<Projects />} />
-        <Route path="projects/:projectId" element={<ProjectHub />} />
-        <Route path="phases" element={<PhasesList />} />
-        <Route path="project-tasks" element={<ProjectTasks />} />
-        {/* Intake tasks — Firestore `requests` during migration */}
         <Route path="tasks" element={<TaskList />} />
+        <Route path="requests" element={<Navigate to="/tasks" replace />} />
         <Route path="requests-list" element={<Navigate to="/tasks" replace />} />
-        <Route
-          path="team-performance"
-          element={
-            <RoleProtectedRoutes allowedRoles={[...MANAGER_ROLES, ROLES.TEAM_LEAD, 'team_lead', 'team-lead']}>
-              <RequestsDashboard />
-            </RoleProtectedRoutes>
-          }
-        />
-        <Route path="requests-sla" element={<RequestsSLA />} />
-        <Route path="breached-sla" element={<SLABreached />} />
+        <Route path="projects" element={<ProjectsView />} />
+
+        {/* Discarded PM module — permanent redirects */}
+        <Route path="projects/:projectId" element={<Navigate to="/projects" replace />} />
+        <Route path="phases" element={<Navigate to="/tasks" replace />} />
+        <Route path="project-tasks" element={<Navigate to="/tasks" replace />} />
+        <Route path="new-project" element={<Navigate to="/tasks" replace />} />
+        <Route path="new-phase" element={<Navigate to="/tasks" replace />} />
+        <Route path="new-task" element={<Navigate to="/tasks" replace />} />
+        <Route path="team-performance" element={<Navigate to="/dashboard" replace />} />
+        <Route path="requests-sla" element={<Navigate to="/tasks" replace />} />
+        <Route path="breached-sla" element={<Navigate to="/tasks" replace />} />
 
         <Route
-          path="new-project"
+          path="settings"
           element={
-            <RoleProtectedRoutes allowedRoles={MANAGER_ROLES}>
-              <NewProjects />
+            <RoleProtectedRoutes allowedRoles={[ROLES.ADMIN, 'Admin', 'admin']}>
+              <Settings />
             </RoleProtectedRoutes>
           }
         />
-        <Route
-          path="new-phase"
-          element={
-            <RoleProtectedRoutes allowedRoles={LEAD_ROLES}>
-              <CreatePhase />
-            </RoleProtectedRoutes>
-          }
-        />
-        <Route
-          path="new-task"
-          element={
-            <RoleProtectedRoutes allowedRoles={CREATE_ROLES}>
-              <CreateProjectTask />
-            </RoleProtectedRoutes>
-          }
-        />
-        <Route path="settings" element={<Settings />} />
+        <Route path="administration" element={<Navigate to="/settings" replace />} />
       </Route>
     </Routes>
   );

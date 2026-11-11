@@ -1,16 +1,20 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import path from 'node:path'
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
   ],
+  resolve: {
+    alias: {
+      '@tracker/contracts': path.resolve(__dirname, 'packages/contracts/src/index.ts'),
+      '@tracker/domain': path.resolve(__dirname, 'packages/domain/src/index.ts'),
+    },
+  },
   server: {
-    // Required for Firebase Google Auth popup (window.closed / window.close).
-    // Without this, Chrome COOP blocks the popup handshake and sign-in fails.
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     },

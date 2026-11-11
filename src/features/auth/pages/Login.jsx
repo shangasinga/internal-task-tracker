@@ -9,7 +9,6 @@ import {
 import React, { useEffect, useState } from 'react'
 import { auth, db } from '../../../../firebaseConfig'
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore'
-import { bumpAppMetrics } from '../../../lib/firestore/metrics'
 import { checkUserAccess } from '../../../lib/userService'
 import { fetchOrgSettings } from '../../../lib/firestore/api'
 import { useNavigate } from 'react-router-dom'
@@ -20,7 +19,7 @@ import {
   ChartBarIcon,
   ClipboardDocumentListIcon,
 } from '@heroicons/react/24/outline'
-import { ROLES } from '../../../constants/roles'
+import { normalizeRole, ROLES } from '../../../constants/roles'
 
 function withTimeout(promise, ms, code = 'FIRESTORE_TIMEOUT') {
   return Promise.race([
@@ -63,15 +62,24 @@ function Login() {
 
   const upsertUserProfile = async (signedInUser, userEmail) => {
     try {
-      const userRef = doc(db, 'users', signedInUser.uid)
-      const userSnapshot = await withTimeout(getDoc(userRef), 12000)
+      const emailRef = doc(db, 'users', userEmail)
+      const uidRef = doc(db, 'users', signedInUser.uid)
+      const emailSnapshot = await withTimeout(getDoc(emailRef), 12000)
+      const uidSnapshot = await withTimeout(getDoc(uidRef), 12000)
       const preEnrolledUserDocRef = doc(db, 'preEnrolledUsers', userEmail)
       const preEnrolledUserSnapshot = await withTimeout(getDoc(preEnrolledUserDocRef), 12000)
       const pre = preEnrolledUserSnapshot.exists() ? preEnrolledUserSnapshot.data() : null
+      const userSnapshot = emailSnapshot.exists() ? emailSnapshot : uidSnapshot
+      const userRef = emailSnapshot.exists() || !uidSnapshot.exists() ? emailRef : uidRef
 
       if (!userSnapshot.exists() && !pre) {
-        const org = await withTimeout(fetchOrgSettings(), 12000)
-        const requireInvite = org?.requirePreEnrollment !== false
+        let requireInvite = true
+        try {
+          const org = await withTimeout(fetchOrgSettings(), 12000)
+          requireInvite = org?.requirePreEnrollment !== false
+        } catch {
+          requireInvite = true
+        }
         if (requireInvite) {
           throw new Error('NOT_INVITED')
         }
@@ -85,7 +93,7 @@ function Login() {
           email: userEmail,
           displayName: pre?.displayName || signedInUser.displayName || '',
           photoURL: signedInUser.photoURL || pre?.photoURL || '',
-          role: pre?.role || ROLES.VIEWER,
+          role: normalizeRole(pre?.role || ROLES.VIEWER),
           department: pre?.department || '',
           countries: pre?.countries || [],
           isActive: true,
@@ -95,30 +103,24 @@ function Login() {
           createdAt: serverTimestamp(),
           lastLogin: serverTimestamp(),
         })
-        bumpAppMetrics(batch, { 'users.active': 1 })
       } else {
         const existing = userSnapshot.data()
-        if (existing.isActive === false || existing.status === 'deactivated') {
+        if (existing.isActive === false || existing.status === 'deactivated' || existing.status === 'disabled') {
           throw new Error('DEACTIVATED')
         }
-        const updates = {
+        batch.update(userRef, {
           displayName: signedInUser.displayName || existing?.displayName || '',
           photoURL: signedInUser.photoURL || existing?.photoURL || '',
           lastLogin: serverTimestamp(),
-        }
-        if ((!existing.role || existing.role === 'guest') && pre?.role) {
-          updates.role = pre.role
-        }
-        batch.update(userRef, updates)
+        })
       }
 
       if (preEnrolledUserSnapshot.exists()) {
         batch.delete(preEnrolledUserDocRef)
-        bumpAppMetrics(batch, { 'users.preEnrolled': -1 })
       }
       await withTimeout(batch.commit(), 12000)
 
-      const access = await withTimeout(checkUserAccess(signedInUser.uid), 12000)
+      const access = await withTimeout(checkUserAccess(signedInUser.uid, userEmail), 12000)
       if (!access.allowed) {
         if (access.reason === 'deactivated') throw new Error('DEACTIVATED')
         throw new Error('NO_ACCESS')
@@ -280,43 +282,51 @@ function Login() {
       <section className="login-hero hidden lg:flex flex-col justify-between p-12 xl:p-16 relative z-0">
         <div className="relative z-10">
           <div className="flex items-center gap-3">
-            <img src="/project-icon.png" alt="BMS" className="w-12 h-12 rounded-2xl shadow-lg" />
+            <span className="app-mark h-12 w-12 rounded-2xl text-xl" aria-hidden="true">B</span>
             <div>
-              <p className="text-xl font-bold tracking-tight">BMS Tracker</p>
-              <p className="text-sm text-amber-300/90 font-medium">SunKing Technology Operations</p>
+              <p className="text-xl font-bold tracking-tight text-slate-950">BMS Tracker</p>
+              <p className="text-sm text-slate-800 font-medium">SunKing Business systems</p>
             </div>
           </div>
-          <h1 className="mt-16 text-4xl xl:text-5xl font-extrabold leading-[1.1] tracking-tight max-w-lg">
+          <h1 className="mt-10 text-4xl xl:text-5xl font-extrabold leading-[1.1] tracking-tight max-w-lg text-slate-950">
             Deliver work with clarity across every team.
           </h1>
-          <p className="mt-5 text-base text-slate-200/90 leading-relaxed max-w-md">
+          <p className="mt-5 text-base text-slate-800 leading-relaxed max-w-md">
             From intake tasks to project phases — plan, assign, and close the loop with a single source of truth.
           </p>
         </div>
-        <div className="relative z-10 space-y-5 mt-12">
+        <img
+          src="/sk_new.jpg"
+          alt="Sun King"
+          className="relative z-10 w-full max-w-xl self-start object-contain"
+        />
+        <div className="relative z-10 space-y-5">
           {highlights.map(({ icon: Icon, title, description }) => (
             <div key={title} className="flex items-start gap-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 border border-amber-400/20">
-                <Icon className="h-5 w-5 text-amber-300" />
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-black/10 border border-black/15">
+                <Icon className="h-5 w-5 text-slate-950" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-white">{title}</p>
-                <p className="text-sm text-slate-300 mt-0.5 leading-snug">{description}</p>
+                <p className="text-sm font-semibold text-slate-950">{title}</p>
+                <p className="text-sm text-slate-800 mt-0.5 leading-snug">{description}</p>
               </div>
             </div>
           ))}
-          <p className="pt-8 text-xs text-slate-400">
+          <p className="pt-8 text-xs text-slate-700">
             © {new Date().getFullYear()} SunKing · BMS Technologies · Internal use only
           </p>
         </div>
       </section>
 
       <section className="login-panel">
+        <div className="lg:hidden -mx-6 sm:-mx-10 -mt-12 mb-8 bg-[#fbdf00]">
+          <img src="/sk_new.jpg" alt="Sun King" className="w-full h-auto" />
+        </div>
         <div className="lg:hidden flex items-center gap-3 mb-10">
-          <img src="/project-icon.png" alt="" className="w-10 h-10 rounded-xl" />
+          <span className="app-mark h-10 w-10 text-lg" aria-hidden="true">B</span>
           <div>
             <p className="font-bold text-slate-900">BMS Tracker</p>
-            <p className="text-xs text-amber-700 font-medium">SunKing Tech Ops</p>
+            <p className="text-xs text-amber-700 font-medium">SunKing Business systems</p>
           </div>
         </div>
 

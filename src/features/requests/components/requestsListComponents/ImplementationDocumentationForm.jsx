@@ -1,5 +1,10 @@
 import SegmentedTabs from '../../../../components/shared/SegmentedTabs';
-import { IMPLEMENTATION_DOC_LIMITS as L } from '../../../../constants/implementationDocs';
+import {
+  ADDITIONAL_TOOLS,
+  IMPLEMENTATION_DOC_LIMITS as L,
+  MAX_ADDITIONAL_TOOLS,
+  MAX_TOOL_LINKS,
+} from '../../../../constants/implementationDocs';
 
 const YES_NO = [
   { id: 'yes', label: 'Yes' },
@@ -98,8 +103,9 @@ export default function ImplementationDocumentationForm({
       <div>
         <h3 className="text-sm font-semibold text-slate-800">Implementation Documentation</h3>
         <p className="text-xs text-slate-500 mt-0.5">
-          Record how this was built so others can review Zendesk, Zapier, or Make setup later.
-          List multiple URLs, names, or steps — one per line. Detail fields are optional.
+          Record how this was built. Zendesk, Zapier, and Make stay in the cards below.
+          Add Sunkinghub, Kazi, Apps Script, Firebase, or another tool when the work used them.
+          Detail fields are optional.
         </p>
       </div>
 
@@ -331,6 +337,159 @@ export default function ImplementationDocumentationForm({
           {fieldError('make.relevantModule')}
         </Field>
       </PlatformBlock>
+
+      <AdditionalTools
+        tools={docs.additionalTools || []}
+        disabled={disabled}
+        errors={errors}
+        onChange={(additionalTools) => onChange({ ...docs, additionalTools })}
+      />
+    </div>
+  );
+}
+
+function emptyToolRow() {
+  return { tool: '', customSoftwareName: '', links: [] };
+}
+
+function AdditionalTools({ tools, disabled, errors, onChange }) {
+  const update = (index, patch) => {
+    onChange(tools.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
+  };
+
+  const updateLink = (index, linkIndex, patch) => {
+    const links = (tools[index].links || []).map((link, i) =>
+      i === linkIndex ? { ...link, ...patch } : link
+    );
+    update(index, { links });
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-100 bg-slate-50/40 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold text-slate-800">Other tools</h4>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={disabled || tools.length >= MAX_ADDITIONAL_TOOLS}
+          onClick={() => onChange([...tools, emptyToolRow()])}
+        >
+          Add tool
+        </button>
+      </div>
+      <p className="text-xs text-slate-500">
+        Use this for Sunkinghub, Kazi, Apps Script, Firebase, or any other software.
+        Other needs a name. A link needs a label and an https address.
+      </p>
+      {errors.additionalTools && (
+        <span className="text-xs text-red-500 block">{errors.additionalTools}</span>
+      )}
+      {tools.map((entry, index) => (
+        <div key={index} className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[12rem] flex-1">
+              <label className="section-label">Tool</label>
+              <select
+                className="form-input"
+                value={entry.tool}
+                disabled={disabled}
+                onChange={(e) => update(index, { tool: e.target.value })}
+              >
+                <option value="">Choose a tool</option>
+                {ADDITIONAL_TOOLS.map((tool) => (
+                  <option key={tool.value} value={tool.value}>
+                    {tool.label}
+                  </option>
+                ))}
+              </select>
+              {errors[`additionalTools.${index}.tool`] && (
+                <span className="text-xs text-red-500 mt-1 block">
+                  {errors[`additionalTools.${index}.tool`]}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={disabled}
+              onClick={() => onChange(tools.filter((_, i) => i !== index))}
+            >
+              Remove
+            </button>
+          </div>
+          {entry.tool === 'other' && (
+            <Field label="Software name">
+              <input
+                className="form-input"
+                value={entry.customSoftwareName}
+                disabled={disabled}
+                maxLength={L.customSoftwareName}
+                placeholder="Name of the software"
+                onChange={(e) => update(index, { customSoftwareName: e.target.value })}
+              />
+              {errors[`additionalTools.${index}.customSoftwareName`] && (
+                <span className="text-xs text-red-500 mt-1 block">
+                  {errors[`additionalTools.${index}.customSoftwareName`]}
+                </span>
+              )}
+            </Field>
+          )}
+          {(entry.links || []).map((link, linkIndex) => (
+            <div key={linkIndex} className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2 items-end">
+              <Field label="Link label">
+                <input
+                  className="form-input"
+                  value={link.label}
+                  disabled={disabled}
+                  maxLength={L.linkLabel}
+                  placeholder="Script project"
+                  onChange={(e) => updateLink(index, linkIndex, { label: e.target.value })}
+                />
+                {errors[`additionalTools.${index}.links.${linkIndex}.label`] && (
+                  <span className="text-xs text-red-500 mt-1 block">
+                    {errors[`additionalTools.${index}.links.${linkIndex}.label`]}
+                  </span>
+                )}
+              </Field>
+              <Field label="Link URL">
+                <input
+                  className="form-input"
+                  value={link.url}
+                  disabled={disabled}
+                  maxLength={L.linkUrl}
+                  placeholder="https://"
+                  onChange={(e) => updateLink(index, linkIndex, { url: e.target.value })}
+                />
+                {errors[`additionalTools.${index}.links.${linkIndex}.url`] && (
+                  <span className="text-xs text-red-500 mt-1 block">
+                    {errors[`additionalTools.${index}.links.${linkIndex}.url`]}
+                  </span>
+                )}
+              </Field>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={disabled}
+                onClick={() =>
+                  update(index, {
+                    links: entry.links.filter((_, i) => i !== linkIndex),
+                  })
+                }
+              >
+                Remove link
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={disabled || (entry.links || []).length >= MAX_TOOL_LINKS}
+            onClick={() => update(index, { links: [...(entry.links || []), { label: '', url: '' }] })}
+          >
+            Add link
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

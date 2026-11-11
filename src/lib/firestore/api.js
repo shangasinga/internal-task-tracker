@@ -39,23 +39,35 @@ export async function fetchAllProjects() {
   return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
+async function readRequestDocs({ pageSize, lastDoc = null, ordered = true } = {}) {
+  const col = collection(db, 'requests');
+  if (!ordered) {
+    const snapshot = await getDocs(query(col, limit(pageSize)));
+    return snapshot;
+  }
+  const fields = ['submittedAt', 'createdAt', 'created_at'];
+  for (const field of fields) {
+    try {
+      const q = lastDoc
+        ? query(col, orderBy(field, 'desc'), startAfter(lastDoc), limit(pageSize))
+        : query(col, orderBy(field, 'desc'), limit(pageSize));
+      const snapshot = await getDocs(q);
+      if (!snapshot.empty) return snapshot;
+    } catch {
+      /* field missing or index not ready */
+    }
+  }
+  return getDocs(query(col, limit(pageSize)));
+}
+
 export async function fetchRequestsPage({ pageSize = PAGE_SIZE, lastDoc = null } = {}) {
-  let q = query(collection(db, 'requests'), orderBy('created_at', 'desc'), limit(pageSize));
-  if (lastDoc) {
-    q = query(collection(db, 'requests'), orderBy('created_at', 'desc'), startAfter(lastDoc), limit(pageSize));
-  }
-  try {
-    const snapshot = await getDocs(q);
-    return {
-      items: snapshot.docs.map((d) => normalizeRequest({ id: d.id, ...d.data() })),
-      lastDoc: snapshot.docs[snapshot.docs.length - 1] || null,
-      hasMore: snapshot.docs.length === pageSize,
-    };
-  } catch {
-    const snapshot = await getDocs(collection(db, 'requests'));
-    const all = snapshot.docs.map((d) => normalizeRequest({ id: d.id, ...d.data() }));
-    return { items: all.slice(0, pageSize), lastDoc: null, hasMore: all.length > pageSize };
-  }
+  const snapshot = await readRequestDocs({ pageSize, lastDoc });
+  const items = snapshot.docs.map((d) => normalizeRequest({ id: d.id, ...d.data() }));
+  return {
+    items,
+    lastDoc: snapshot.docs[snapshot.docs.length - 1] || null,
+    hasMore: snapshot.docs.length === pageSize,
+  };
 }
 
 export async function fetchAllRequests() {
@@ -78,16 +90,8 @@ export async function fetchRecentProjects(count = 3) {
 }
 
 export async function fetchRecentRequests(count = 4) {
-  try {
-    const q = query(collection(db, 'requests'), orderBy('created_at', 'desc'), limit(count));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((d) => normalizeRequest({ id: d.id, ...d.data() }));
-  } catch {
-    const snapshot = await getDocs(collection(db, 'requests'));
-    return snapshot.docs
-      .map((d) => normalizeRequest({ id: d.id, ...d.data() }))
-      .slice(0, count);
-  }
+  const snapshot = await readRequestDocs({ pageSize: count });
+  return snapshot.docs.map((d) => normalizeRequest({ id: d.id, ...d.data() }));
 }
 
 export async function fetchOrgSettings() {

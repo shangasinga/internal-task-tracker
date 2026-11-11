@@ -24,19 +24,6 @@ export function cleanEnvUrl(value) {
   return v;
 }
 
-const ZAPIER_WEBHOOK_URL = cleanEnvUrl(import.meta.env.VITE_ZAPIER_WEBHOOK_URL);
-const ASSIGNMENT_HOOK = cleanEnvUrl(import.meta.env.VITE_SELF_ASSIGNMENT_HOOKS);
-const STATUS_HOOK = cleanEnvUrl(import.meta.env.VITE_SELF_CLOSUREDATE_HOOKS);
-const INQUIRY_HOOK = cleanEnvUrl(import.meta.env.VITE_SELF_INQUIRES_HOOKS);
-
-function resolveWebhookUrl(eventType) {
-  if (ZAPIER_WEBHOOK_URL) return ZAPIER_WEBHOOK_URL;
-  if (eventType === 'task_assigned') return ASSIGNMENT_HOOK || '';
-  if (eventType === 'task_status_changed') return STATUS_HOOK || '';
-  if (eventType === 'task_converted') return ASSIGNMENT_HOOK || STATUS_HOOK || '';
-  return '';
-}
-
 function isFirestoreSentinel(value) {
   return Boolean(
     value &&
@@ -110,8 +97,9 @@ export function flattenZapierPayload(payload = {}) {
  * Build the assignment payload Zapier email Zaps historically expect.
  */
 export function buildAssignmentZapierPayload({ row = {}, assignedTo, assignedBy, notes = '', supportedBy = '' }) {
-  const description =
-    row.improvement_description || row.description || row.title || '';
+  const description = String(
+    row.improvement_description || row.description || row.title || ''
+  );
   const systems =
     row.systems_involved ||
     (Array.isArray(row.systemsInvolved) ? row.systemsInvolved.join(', ') : '') ||
@@ -154,8 +142,9 @@ export function buildStatusZapierPayload({
   fromStatus = '',
   currentUserEmail = '',
 }) {
-  const description =
-    row.improvement_description || row.description || row.title || '';
+  const description = String(
+    row.improvement_description || row.description || row.title || ''
+  );
   const systems =
     row.systems_involved ||
     (Array.isArray(row.systemsInvolved) ? row.systemsInvolved.join(', ') : '') ||
@@ -188,99 +177,48 @@ export function buildStatusZapierPayload({
   });
 }
 
-/**
- * POST to a Zapier Catch Hook.
- * Sends application/x-www-form-urlencoded (most reliable field mapping for Email Zaps)
- * and includes payload_json for consumers that prefer a single JSON blob.
- */
-export async function postZapierHook(url, payload) {
-  const target = cleanEnvUrl(url);
-  if (!target) {
-    console.warn('[Zapier] Missing webhook URL — payload not sent', payload);
-    return { sent: false, skipped: true };
-  }
-
-  const flat = flattenZapierPayload(payload);
-  if (!Object.keys(flat).length) {
-    console.warn('[Zapier] Refusing to POST empty payload to', target);
-    return { sent: false, error: 'empty_payload' };
-  }
-
-  const form = new URLSearchParams();
-  for (const [key, value] of Object.entries(flat)) {
-    form.append(key, value);
-  }
-  // Full JSON copy for HTML-heavy fields / debugging in Zapier
-  form.append('payload_json', JSON.stringify(flat));
-
-  try {
-    const response = await fetch(target, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: form.toString(),
-    });
-
-    if (!response.ok) {
-      console.warn('[Zapier] Hook returned', response.status, target);
-      return { sent: false, status: response.status, error: `HTTP ${response.status}`, payload: flat };
-    }
-
-    if (import.meta.env.DEV) {
-      console.info('[Zapier] Sent', Object.keys(flat).length, 'fields →', target.slice(0, 48) + '…');
-    }
-    return { sent: true, status: response.status, payload: flat };
-  } catch (err) {
-    console.warn('[Zapier] POST failed:', err.message);
-    return { sent: false, error: err.message, payload: flat };
-  }
+function mapEventToOutboxKind(eventType) {
+  if (eventType === 'task_assigned') return 'assignment';
+  if (eventType === 'task_status_changed') return 'requester_status';
+  if (eventType === 'task_created') return 'confirmation';
+  if (eventType === 'task_overdue') return 'sla';
+  if (eventType === 'inquiry_sent' || eventType === 'follow_up') return 'follow_up';
+  return 'follow_up';
 }
 
 /**
- * Queue outbound Zapier events (README §8).
- * Writes to `webhooks` for audit and POSTs when a URL is available.
+ * Queue outbound Zapier events via Firestore outbox (README §11.4).
+ * Catch-hook URLs stay in Cloud Functions. The browser only writes `pending` events.
  */
 export async function queueZapierEvent(eventType, data = {}) {
-  const targetUrl = resolveWebhookUrl(eventType);
   const flatData = flattenZapierPayload({ event: eventType, ...data });
   const payload = {
     event: eventType,
     timestamp: new Date().toISOString(),
     ...flatData,
   };
+  const eventId = `${eventType}:${data.taskId || data.requestId || data.row_id || 'x'}:${Date.now()}`;
+  const destination = mapEventToOutboxKind(eventType);
 
-  try {
-    await addDoc(collection(db, 'webhooks'), {
-      eventType,
-      payload,
-      targetUrl: targetUrl || '',
-      status: targetUrl ? 'pending' : 'skipped',
-      retryCount: 0,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn('webhook queue write failed:', err.message);
-  }
-
-  if (!targetUrl) return { queued: true, sent: false };
-
-  const result = await postZapierHook(targetUrl, payload);
-  return { queued: true, ...result };
-}
-
-async function auditWebhook(eventType, targetUrl, result, payload) {
-  try {
-    await addDoc(collection(db, 'webhooks'), {
-      eventType,
-      payload,
-      targetUrl: targetUrl || '',
-      status: result.sent ? 'sent' : targetUrl ? 'failed' : 'skipped',
-      retryCount: 0,
-      createdAt: serverTimestamp(),
-      error: result.error || null,
-    });
-  } catch (err) {
-    console.warn('webhook audit write failed:', err.message);
-  }
+  await addDoc(collection(db, 'webhookOutbox'), {
+    schemaVersion: 1,
+    eventType,
+    destination,
+    kind: destination,
+    status: 'pending',
+    attempts: 0,
+    maxAttempts: 5,
+    eventId,
+    requestId: data.taskId || data.requestId || null,
+    ticketNumber: data.ticketNumber || data.row_id || null,
+    payload,
+    createdAt: serverTimestamp(),
+    nextRetryAt: serverTimestamp(),
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    lastError: null,
+  });
+  return { queued: true, sent: false, success: true, via: 'webhookOutbox' };
 }
 
 export async function notifyAssignmentZapier(input) {
@@ -288,10 +226,7 @@ export async function notifyAssignmentZapier(input) {
     input && typeof input === 'object' && 'row' in input
       ? buildAssignmentZapierPayload(input)
       : flattenZapierPayload(input);
-
-  const legacy = await postZapierHook(ASSIGNMENT_HOOK, payload);
-  await auditWebhook('task_assigned', ASSIGNMENT_HOOK, legacy, payload);
-  return legacy;
+  return queueZapierEvent('task_assigned', payload);
 }
 
 export async function notifyStatusZapier(input) {
@@ -299,26 +234,11 @@ export async function notifyStatusZapier(input) {
     input && typeof input === 'object' && ('row' in input || 'estimatedClosureDays' in input)
       ? buildStatusZapierPayload(input)
       : flattenZapierPayload(input);
-
-  const legacy = await postZapierHook(STATUS_HOOK, payload);
-  await auditWebhook('task_status_changed', STATUS_HOOK, legacy, payload);
-  return legacy;
+  return queueZapierEvent('task_status_changed', payload);
 }
 
 export async function notifyInquiryZapier(payload) {
-  const flat = flattenZapierPayload(payload);
-  const legacy = await postZapierHook(INQUIRY_HOOK, flat);
-  await auditWebhook('inquiry_sent', INQUIRY_HOOK, legacy, flat);
-  return legacy;
-}
-
-export function getZapierHookStatus() {
-  return {
-    unified: Boolean(ZAPIER_WEBHOOK_URL),
-    assignment: Boolean(ASSIGNMENT_HOOK),
-    status: Boolean(STATUS_HOOK),
-    inquiry: Boolean(INQUIRY_HOOK),
-  };
+  return queueZapierEvent('inquiry_sent', flattenZapierPayload(payload));
 }
 
 export const zapier = {

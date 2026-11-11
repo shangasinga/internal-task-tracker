@@ -1,0 +1,8 @@
+# Google Apps Script → Project Settings → Script Properties.
+# Never commit real values. The adapter must not store Zapier or Cloudinary secrets.
+#
+# INGEST_URL is the deployed ingestFormSubmission HTTPS URL.
+# FORM_INGESTION_SECRET must equal the Cloud Functions secret of the same name.
+
+INGEST_URL=
+FORM_INGESTION_SECRET=

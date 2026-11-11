@@ -33,13 +33,12 @@ import SkeletonTable from '../../../components/SkeletonTable';
 import { formatTimestamp } from '../../../utils/statusHelpers';
 
 const PERMISSION_MATRIX = [
-  { feature: 'View tasks & projects', roles: [ROLES.VIEWER, ROLES.CONTRIBUTOR, ROLES.TEAM_LEAD, ROLES.ADMIN, ROLES.SUPER_ADMIN] },
-  { feature: 'Create / update tasks', roles: [ROLES.CONTRIBUTOR, ROLES.TEAM_LEAD, ROLES.ADMIN, ROLES.SUPER_ADMIN] },
-  { feature: 'Assign & triage queue', roles: [ROLES.TEAM_LEAD, ROLES.ADMIN, ROLES.SUPER_ADMIN] },
-  { feature: 'Convert to project', roles: [ROLES.ADMIN, ROLES.SUPER_ADMIN] },
-  { feature: 'Manage users', roles: [ROLES.ADMIN, ROLES.SUPER_ADMIN] },
-  { feature: 'Change roles', roles: [ROLES.SUPER_ADMIN] },
-  { feature: 'System configuration', roles: [ROLES.ADMIN, ROLES.SUPER_ADMIN] },
+  { feature: 'View requests & dashboards', roles: [ROLES.VIEWER, ROLES.MEMBER, ROLES.ADMIN] },
+  { feature: 'Edit requests & documentation', roles: [ROLES.MEMBER, ROLES.ADMIN] },
+  { feature: 'Assign, reassign & follow-ups', roles: [ROLES.MEMBER, ROLES.ADMIN] },
+  { feature: 'Manage users & invites', roles: [ROLES.ADMIN] },
+  { feature: 'Routing rules & integrations', roles: [ROLES.ADMIN] },
+  { feature: 'Migration & outbox retry', roles: [ROLES.ADMIN] },
 ];
 
 const TABS = [
@@ -67,7 +66,7 @@ export default function UserManagement() {
   const [deactivateTarget, setDeactivateTarget] = useState(null);
   const [deactivateReason, setDeactivateReason] = useState('');
 
-  const [inviteForm, setInviteForm] = useState({ email: '', displayName: '', role: ROLES.CONTRIBUTOR, department: '' });
+  const [inviteForm, setInviteForm] = useState({ email: '', displayName: '', role: ROLES.MEMBER, department: '' });
   const [editRole, setEditRole] = useState(ROLES.VIEWER);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -125,7 +124,7 @@ export default function UserManagement() {
       });
       setSuccess('Invite sent. User can sign in after accepting.');
       setInviteOpen(false);
-      setInviteForm({ email: '', displayName: '', role: ROLES.CONTRIBUTOR, department: '' });
+      setInviteForm({ email: '', displayName: '', role: ROLES.MEMBER, department: '' });
       load();
     } catch (err) {
       setError(err.message || 'Failed to send invite.');
@@ -144,7 +143,6 @@ export default function UserManagement() {
         userId: editUser.id,
         role: editRole,
         performedBy: currentUser?.email,
-        canAssignSuperAdmin: canChangeRoles,
       });
       setSuccess('Role updated.');
       setEditUser(null);
@@ -486,7 +484,7 @@ export default function UserManagement() {
                   onChange={(e) => setInviteForm((p) => ({ ...p, role: e.target.value }))}
                   required
                 >
-                  {ROLE_OPTIONS.filter((r) => canChangeRoles || r.value !== ROLES.SUPER_ADMIN).map((r) => (
+                  {ROLE_OPTIONS.map((r) => (
                     <option key={r.value} value={r.value}>{r.label}</option>
                   ))}
                 </select>
@@ -509,13 +507,13 @@ export default function UserManagement() {
         <form id="edit-role-form" onSubmit={handleRoleSave}>
           <label className="section-label">Role</label>
           <select className="form-input" value={editRole} onChange={(e) => setEditRole(e.target.value)}>
-            {ROLE_OPTIONS.filter((r) => canChangeRoles || r.value !== ROLES.SUPER_ADMIN).map((r) => (
+            {ROLE_OPTIONS.map((r) => (
               <option key={r.value} value={r.value}>{r.label}</option>
             ))}
           </select>
-          {!canChangeRoles && (
-            <p className="text-xs text-slate-500 mt-2">Only super admins can assign the super admin role.</p>
-          )}
+          <p className="text-xs text-slate-500 mt-2">
+            Administrators manage users and integrations. Members edit requests. Viewers are read-only.
+          </p>
         </form>
       </ModalShell>
 

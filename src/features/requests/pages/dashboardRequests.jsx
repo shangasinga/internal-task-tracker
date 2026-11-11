@@ -50,7 +50,13 @@ const ManagementDashboard = () => {
       const data = snapshot.docs.map(d => normalizeRequest({
         id: d.id,
         ...d.data(),
-        created_date: d.data().created_at ? new Date(d.data().created_at) : null,
+        created_date: d.data().createdAt?.toDate
+          ? d.data().createdAt.toDate()
+          : d.data().submittedAt?.toDate
+            ? d.data().submittedAt.toDate()
+            : d.data().created_at
+              ? new Date(d.data().created_at)
+              : null,
         assigned_date_obj: d.data().assigned_date?.toDate ? d.data().assigned_date.toDate() : null,
         submission_date_obj: d.data().submission_date?.toDate ? d.data().submission_date.toDate() : null
       }));

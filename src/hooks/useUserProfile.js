@@ -5,11 +5,23 @@ import { normalizeRole } from '../constants/roles';
 
 const PROFILE_LOAD_TIMEOUT_MS = 15000;
 
+function normalizeProfile(id, data) {
+  const status = String(data.status || (data.isActive === false ? 'disabled' : 'active')).toLowerCase();
+  const blocked = status === 'disabled' || status === 'deactivated' || status === 'invited';
+  return {
+    id,
+    ...data,
+    role: normalizeRole(data.role),
+    status,
+    isActive: data.isActive !== false && !blocked,
+  };
+}
+
 /**
  * Live user profile from Firestore — used for RBAC and deactivation enforcement.
- * Times out so login is not stuck forever when Firestore is unreachable.
+ * Tries email-keyed doc first (v2), then uid-keyed legacy doc.
  */
-export function useUserProfile(userId) {
+export function useUserProfile(userId, userEmail) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(!!userId);
   const [error, setError] = useState(null);
@@ -23,6 +35,8 @@ export function useUserProfile(userId) {
     }
 
     let settled = false;
+    let unsubEmail = null;
+    let unsubUid = null;
     setLoading(true);
     setError(null);
 
@@ -38,36 +52,55 @@ export function useUserProfile(userId) {
       finish(null, new Error('FIRESTORE_TIMEOUT'));
     }, PROFILE_LOAD_TIMEOUT_MS);
 
-    const ref = doc(db, 'users', userId);
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        clearTimeout(timeoutId);
-        if (snap.exists()) {
-          const data = snap.data();
-          finish({
-            id: snap.id,
-            ...data,
-            role: normalizeRole(data.role),
-            isActive: data.isActive !== false,
-          });
-        } else {
-          finish(null);
+    const emailKey = String(userEmail || '')
+      .toLowerCase()
+      .trim();
+
+    const attachUidFallback = () => {
+      unsubUid = onSnapshot(
+        doc(db, 'users', userId),
+        (snap) => {
+          clearTimeout(timeoutId);
+          if (snap.exists()) {
+            finish(normalizeProfile(snap.id, snap.data()));
+          } else {
+            finish(null);
+          }
+        },
+        (err) => {
+          clearTimeout(timeoutId);
+          console.error('useUserProfile error:', err);
+          finish(null, err);
         }
-      },
-      (err) => {
-        clearTimeout(timeoutId);
-        console.error('useUserProfile error:', err);
-        finish(null, err);
-      }
-    );
+      );
+    };
+
+    if (emailKey) {
+      unsubEmail = onSnapshot(
+        doc(db, 'users', emailKey),
+        (snap) => {
+          if (snap.exists()) {
+            clearTimeout(timeoutId);
+            finish(normalizeProfile(snap.id, snap.data()));
+            return;
+          }
+          if (!unsubUid) attachUidFallback();
+        },
+        () => {
+          if (!unsubUid) attachUidFallback();
+        }
+      );
+    } else {
+      attachUidFallback();
+    }
 
     return () => {
       settled = true;
       clearTimeout(timeoutId);
-      unsub();
+      if (unsubEmail) unsubEmail();
+      if (unsubUid) unsubUid();
     };
-  }, [userId]);
+  }, [userId, userEmail]);
 
   return {
     profile,

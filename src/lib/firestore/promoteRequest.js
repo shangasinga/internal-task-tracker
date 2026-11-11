@@ -7,11 +7,7 @@ import {
   getDoc,
 } from 'firebase/firestore';
 import { db } from '../../../firebaseConfig';
-import {
-  bumpAppMetrics,
-  projectStatusDeltas,
-  requestStatusDeltas,
-} from './metrics';
+import { bumpAppMetrics, projectStatusDeltas } from './metrics';
 import {
   canonicalRequestFields,
   getRequestStatus,
@@ -212,7 +208,6 @@ export async function promoteRequestToProject({
   bumpAppMetrics(batch, {
     'projects.total': 1,
     ...projectStatusDeltas(null, projectStatus),
-    ...requestStatusDeltas(oldStatus, newStatus),
   });
 
   await batch.commit();

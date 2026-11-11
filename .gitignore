@@ -8,6 +8,8 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+node_modules_broken_root
+functions/lib
 dist
 dist-ssr
 *.local
@@ -23,3 +25,5 @@ dist-ssr
 *.sln
 *.sw?
 .env
+functions/.env.*
+!functions/.env.example

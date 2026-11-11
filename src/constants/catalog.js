@@ -63,18 +63,17 @@ export const COUNTRIES = [
   'Other',
 ];
 
+/** Canonical v2 statuses (README §3.4) */
 export const TASK_STATUSES = [
-  { value: 'new', label: 'New' },
-  { value: 'in_review', label: 'In review' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'in_progress', label: 'In progress' },
-  { value: 'testing', label: 'Testing' },
-  { value: 'done', label: 'Done' },
-  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'scoping', label: 'Scoping' },
+  { value: 'wip', label: 'WIP' },
+  { value: 'on_hold', label: 'On Hold' },
+  { value: 'deferred', label: 'Deferred' },
+  { value: 'solved', label: 'Solved' },
 ];
 
+/** Canonical v2 priorities (README §3.1) — no critical */
 export const PRIORITIES = [
-  { value: 'critical', label: 'Critical' },
   { value: 'high', label: 'High' },
   { value: 'medium', label: 'Medium' },
   { value: 'low', label: 'Low' },
@@ -105,6 +104,6 @@ export const DEFAULT_CONVERSION_CRITERIA = {
   minDependencies: 2,
 };
 
-/** Intake collection: Zapier currently writes here; dual-support `tasks` */
-export const INTAKE_COLLECTIONS = ['tasks', 'requests'];
+/** Canonical tickets live in `requests`. `tasks` is only the legacy copy. */
+export const INTAKE_COLLECTIONS = ['requests', 'tasks'];
 export const PRIMARY_INTAKE_COLLECTION = 'tasks';

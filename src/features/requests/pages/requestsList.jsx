@@ -1,16 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../../hooks/AuthContext";
-import RequestInquiries from "../components/requestsListComponents/RequestInquiries";
 import TaskSidePanel from "../components/requestsListComponents/TaskSidePanel";
-import PromoteToProject from "../components/requestsListComponents/PromoteToProject";
-import { usePermissions } from "../../../hooks/usePermissions";
 import { fetchIntakeTasks } from "../../../lib/taskService";
+import { fetchRequestsCursorPage, REQUEST_PAGE_SIZE } from "../../../lib/firestore/requestRepository";
 import { TASK_STATUSES } from "../../../constants/catalog";
 import { statusToDisplay } from "../../../constants/taskConstants";
 import SkeletonTable from "../../../components/SkeletonTable";
 import EmptyState from "../../../components/EmptyState";
-import { getRequestStatus, getRequestPriority, getRequestDueDate, statusMatchesFilter } from "../../../utils/requestUtils";
+import { assigneeEmail, assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate, statusMatchesFilter } from "../../../utils/requestUtils";
 import { parseRequestDate, isOverdue } from "../../../utils/dateUtils";
 import PageHeader from "../../../components/shared/PageHeader";
 import MetricCard from "../../../components/shared/MetricCard";
@@ -18,13 +16,43 @@ import StatusBadge from "../../../components/shared/StatusBadge";
 import SegmentedTabs from "../../../components/shared/SegmentedTabs";
 import { TableActionsMenu } from "../../../components/shared/TableRowActions";
 import { DocumentTextIcon, FunnelIcon } from "@heroicons/react/24/outline";
+import { displayText } from "../../../utils/displayText";
+import SectionErrorBoundary from "../../../components/shared/SectionErrorBoundary";
+
+function requestCode(row, length) {
+  return displayText(row?.row_id || row?.ticketNumber || row?.id).slice(0, length);
+}
+
+function csvCell(value) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+function exportRequestsCsv(rows) {
+  const headers = ['Ticket', 'Title', 'Status', 'Priority', 'Assignee', 'Requester', 'Due', 'Days'];
+  const lines = rows.map((row) => [
+    row.ticketNumber || row.row_id || row.id,
+    row.title || row.improvement_description || row.description || '',
+    getRequestStatus(row),
+    getRequestPriority(row),
+    assigneeLabel(row.assigned_to || row.assignedTo),
+    row.requesterEmail || row.requestor || row.requestedBy || '',
+    String(getRequestDueDate(row) || '').slice(0, 10),
+    row.estimated_closure_days || row.timeRequirementDays || '',
+  ].map(csvCell).join(','));
+  const blob = new Blob([[headers.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `requests_${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 const ACTION_LABELS = {
   detail: "View details",
   assign: "Assign",
   status: "Update status",
   inquire: "Add inquiry",
-  convert: "Convert to project",
 };
 
 function RequestList() {
@@ -35,14 +63,12 @@ function RequestList() {
   const [ panelOpen, setPanelOpen ] = useState(false);
   const [ panelSection, setPanelSection ] = useState('overview');
   const [ selected, setSelected ] = useState("All");
-  const [ showRequestInquiriesModal, setShowRequestInquiriesModal ] = useState(false)
-  const [ showPromoteToProjectModal, setShowPromoteToProjectModal ] = useState(false)
   const [ refreshKey, setRefreshKey ] = useState(0)
   const [ selectedRow, setSelectedRow ] = useState(null)
   const [ requests, setRequests ] = useState([])
   const [ searchItem, setSearchItem ] = useState(searchParams.get('q') || '')
+  const classificationFilter = searchParams.get('classification') || ''
   const { currentUser } = useAuth()
-  const { canConvertToProject } = usePermissions()
   const menuRef = useRef(null);
   const buttonRef = useRef(null);
 
@@ -58,7 +84,21 @@ function RequestList() {
     const fetchRequests = async () => {
       setLoading(true)
       try{
-          const requestData = await fetchIntakeTasks(500)
+          // Prefer canonical cursor page (Phase 5); fall back to legacy intake fetch.
+          let requestData = []
+          try {
+            const page = await fetchRequestsCursorPage({
+              pageSize: Math.max(REQUEST_PAGE_SIZE, itemsPerPage),
+              classification: classificationFilter === 'project' ? 'project' : null,
+            })
+            if (page.source === 'requests' && page.items.length > 0) {
+              requestData = page.items
+            } else {
+              requestData = await fetchIntakeTasks(500)
+            }
+          } catch {
+            requestData = await fetchIntakeTasks(500)
+          }
           setRequests(requestData.map((t) => ({
             ...t,
             status: statusToDisplay(t.status),
@@ -71,7 +111,7 @@ function RequestList() {
       }
     }
     fetchRequests()
-  }, [refreshKey])
+  }, [refreshKey, classificationFilter, itemsPerPage])
 
   // ====================== Filtering Based on selected / search / view / priority ==============
   const filteredRequests = useMemo(() => {
@@ -82,8 +122,8 @@ function RequestList() {
     if (viewMode === 'mine' && currentUser?.email) {
       const me = currentUser.email.toLowerCase()
       filtered = filtered.filter((request) => {
-        const assigned = (request.assigned_to || '').toLowerCase()
-        const requestor = (request.requestor || '').toLowerCase()
+        const assigned = assigneeEmail(request.assigned_to || request.assignedTo).toLowerCase()
+        const requestor = (request.requestor || request.requestedBy || request.requesterEmail || '').toLowerCase()
         return assigned.includes(me) || requestor.includes(me)
       })
     }
@@ -101,23 +141,33 @@ function RequestList() {
       )
     }
 
+    // Classification filter (Projects view → ?classification=project)
+    if (classificationFilter === 'project') {
+      filtered = filtered.filter((request) => {
+        const c = request.classification || request.derivedClassification;
+        if (c === 'project') return true;
+        const days = Number(request.timeRequirementDays || request.estimated_closure_days || 0);
+        return days >= 30 && days <= 90;
+      });
+    }
+
     // Filtering by search item
     if(searchItem !== ''){
       const searchLower = searchItem.toLowerCase()
 
       filtered = filtered.filter(request => {
-        const matchesRowId = (request.row_id || request.id || '').toLowerCase().includes(searchLower)
-        const matchesTitle = (request.title || request.improvement_description || '').toLowerCase().includes(searchLower)
-        const matchesImprovementType = (request.improvement_type || request.type || '').toLowerCase().includes(searchLower)
+        const matchesRowId = (request.row_id || request.ticketNumber || request.id || '').toLowerCase().includes(searchLower)
+        const matchesTitle = (request.title || request.improvement_description || request.description || '').toLowerCase().includes(searchLower)
+        const matchesImprovementType = (request.improvement_type || request.type || request.requestType || '').toLowerCase().includes(searchLower)
         const matchesStatus = getRequestStatus(request).toLowerCase().includes(searchLower)
-        const matchesAssignees = (request.assigned_to || request.assignedTo || '').toLowerCase().includes(searchLower)
+        const matchesAssignees = assigneeEmail(request.assigned_to || request.assignedTo).toLowerCase().includes(searchLower)
         const matchesPriority = getRequestPriority(request).toLowerCase().includes(searchLower)
 
         return matchesRowId || matchesTitle || matchesImprovementType || matchesStatus || matchesAssignees || matchesPriority
       })
     }
     return filtered
-  }, [requests, selected, searchItem, viewMode, priorityFilter, currentUser])
+  }, [requests, selected, searchItem, viewMode, priorityFilter, currentUser, classificationFilter])
 
   //========================= Analytics Section ===========================
   const analytics = useMemo(() => {
@@ -177,15 +227,9 @@ function RequestList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  const baseActions = ["detail", "assign", "inquire", "status", "convert"];
+  const baseActions = ["detail", "assign", "inquire", "status"];
 
-  const getRowActions = (row) => {
-    let list = [...baseActions];
-    if (row.linkedProjectId || row.projectId || !canConvertToProject) {
-      list = list.filter((a) => a !== "convert");
-    }
-    return list.map((id) => ACTION_LABELS[id]);
-  };
+  const getRowActions = () => baseActions.map((id) => ACTION_LABELS[id]);
 
   const actionIdFromLabel = (label) =>
     Object.entries(ACTION_LABELS).find(([, v]) => v === label)?.[0];
@@ -226,11 +270,10 @@ function RequestList() {
     setOpenRow(null);
     setSelectedRow(row);
     const id = actionIdFromLabel(action) || action;
-    if (id === "inquire" || action === "make inquiries") setShowRequestInquiriesModal(true);
+    if (id === "inquire" || action === "make inquiries") openPanel(row, 'messages');
     else if (id === "assign" || action === "assign self") openPanel(row, 'workflow');
     else if (id === "status" || action === "update request status") openPanel(row, 'workflow');
     else if (id === "detail" || action === "request detail") openPanel(row, 'overview');
-    else if (id === "convert" || action === "convert to project") setShowPromoteToProjectModal(true);
   };
 
   function handleSelect(value) {
@@ -247,8 +290,14 @@ function RequestList() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Tasks"
-        subtitle={`Welcome back, ${currentUser?.displayName?.split(' ')[0] || currentUser?.email?.split('@')[0] || 'there'}. Triage intake like an enterprise queue.`}
+        title={classificationFilter === 'project' ? 'Project requests' : 'Requests'}
+        subtitle={
+          classificationFilter === 'project'
+            ? 'Filtered to classification Project (30–90 day time requirement).'
+            : `Welcome back, ${currentUser?.displayName?.split(' ')[0] || currentUser?.email?.split('@')[0] || 'there'}. Triage automation requests.`
+        }
+        actionLabel="Export CSV"
+        onAction={() => exportRequestsCsv(filteredRequests)}
       />
       <div className="space-y-6">
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -376,12 +425,12 @@ function RequestList() {
               ) : (
               currentItems.map((row) => {
                 const title =
-                  row.title ||
-                  row.improvement_description ||
-                  `Task ${row.row_id || row.id?.slice(0, 6)}`;
+                  displayText(row.title || row.improvement_description) ||
+                  `Task ${requestCode(row, 6) || 'request'}`;
                 const created =
                   parseRequestDate(row.created_at) ||
                   parseRequestDate(row.createdAt) ||
+                  parseRequestDate(row.submittedAt) ||
                   parseRequestDate(row.timestamp);
                 const days = created
                   ? Math.max(0, Math.floor((Date.now() - created) / 86400000))
@@ -397,17 +446,17 @@ function RequestList() {
                       onClick={() => openPanel(row, 'overview')}
                     >
                       <td className="whitespace-nowrap font-mono text-xs text-slate-500">
-                        {row.row_id || row.id?.slice(0, 8)}
+                        {requestCode(row, 8) || '—'}
                       </td>
                       <td className="max-w-[280px]">
                         <p className="font-semibold text-slate-900 truncate">{title}</p>
                         <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                          {row.type || row.improvement_type || '—'}
-                          {(row.department || row.departments) ? ` · ${row.department || row.departments}` : ''}
+                          {displayText(row.type || row.improvement_type) || '—'}
+                          {displayText(row.department || row.departments) ? ` · ${displayText(row.department || row.departments)}` : ''}
                         </p>
                       </td>
                       <td className="text-slate-600 whitespace-nowrap">
-                        {(row.assignedTo || row.assigned_to || 'Unassigned').split('@')[0]}
+                        {assigneeLabel(row.assignedTo || row.assigned_to)}
                       </td>
                       <td>
                         <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
@@ -470,37 +519,15 @@ function RequestList() {
         </div>
       </div>
 
-      {showRequestInquiriesModal && selectedRow && (
-        <RequestInquiries
-          onClose={() => setShowRequestInquiriesModal(false)}
-          row={selectedRow}
-        />
-      )}
-
       {panelOpen && selectedRow && (
-        <TaskSidePanel
-          row={selectedRow}
-          onClose={() => setPanelOpen(false)}
-          onRefresh={bumpRefresh}
-          canConvert={canConvertToProject}
-          initialSection={panelSection}
-          onConvert={() => {
-            setPanelOpen(false);
-            setShowPromoteToProjectModal(true);
-          }}
-          onInquire={() => {
-            setPanelOpen(false);
-            setShowRequestInquiriesModal(true);
-          }}
-        />
-      )}
-
-      {showPromoteToProjectModal && selectedRow && (
-        <PromoteToProject
-          row={selectedRow}
-          onClose={() => setShowPromoteToProjectModal(false)}
-          onSuccess={bumpRefresh}
-        />
+        <SectionErrorBoundary label="This request" resetKey={selectedRow.id}>
+          <TaskSidePanel
+            row={selectedRow}
+            onClose={() => setPanelOpen(false)}
+            onRefresh={bumpRefresh}
+            initialSection={panelSection}
+          />
+        </SectionErrorBoundary>
       )}
     </div>
   );

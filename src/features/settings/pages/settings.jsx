@@ -5,6 +5,7 @@ import { fetchOrgSettings } from '../../../lib/firestore/api'
 import { reconcileAppMetricsFromCollections } from '../../../lib/firestore/metrics'
 import PageHeader from '../../../components/shared/PageHeader'
 import UserManagement from '../components/UserManagement'
+import RequestCategoriesPanel from '../components/RequestCategoriesPanel'
 import { usePermissions } from '../../../hooks/usePermissions'
 import { useAuth } from '../../../hooks/AuthContext'
 
@@ -18,7 +19,7 @@ function Settings() {
     timezone: 'Africa/Nairobi',
     currency: 'USD',
     defaultSlaDays: 14,
-    sessionTimeoutHours: 24,
+    sessionTimeoutHours: 1,
     requirePreEnrollment: true,
     conversionCriteria: {
       minSystems: 3,
@@ -43,7 +44,10 @@ function Settings() {
         timezone: data.timezone || prev.timezone,
         currency: data.currency || prev.currency,
         defaultSlaDays: data.defaultSlaDays || prev.defaultSlaDays,
-        sessionTimeoutHours: data.sessionTimeoutHours || prev.sessionTimeoutHours,
+        sessionTimeoutHours:
+          data.sessionTimeoutConfigured === true && [1, 8, 24].includes(Number(data.sessionTimeoutHours))
+            ? Number(data.sessionTimeoutHours)
+            : 1,
         requirePreEnrollment: data.requirePreEnrollment !== false,
         conversionCriteria: {
           ...prev.conversionCriteria,
@@ -53,13 +57,14 @@ function Settings() {
     })
   }, [])
 
-  const saveOrgSettings = async () => {
+  const saveOrgSettings = async (extra = {}) => {
     setOrgSaving(true)
     try {
       await setDoc(
         doc(db, 'org', 'settings'),
         {
           ...orgForm,
+          ...extra,
           updatedBy: currentUser?.email || currentUser?.uid,
           updatedAt: serverTimestamp(),
         },
@@ -83,6 +88,7 @@ function Settings() {
 
   const sections = [
     { id: 'organization', label: 'Organization' },
+    { id: 'categories', label: 'Request categories' },
     { id: 'conversion', label: 'Conversion criteria' },
     { id: 'users', label: 'User management' },
     { id: 'security', label: 'Security' },
@@ -201,6 +207,8 @@ function Settings() {
             </>
           )}
 
+          {activeSection === 'categories' && <RequestCategoriesPanel />}
+
           {activeSection === 'conversion' && (
             <>
               <h3 className="text-lg font-bold text-slate-900 tracking-tight">Task → project conversion</h3>
@@ -281,7 +289,7 @@ function Settings() {
             <>
               <h3 className="text-lg font-bold text-slate-900 tracking-tight">Security & access</h3>
               <p className="text-sm text-slate-500 -mt-2 mb-4">
-                Session timeout is enforced client-side at {orgForm.sessionTimeoutHours}h of inactivity.
+                Signed-in people stay signed in across a refresh, and are signed out after {orgForm.sessionTimeoutHours} hour{orgForm.sessionTimeoutHours === 1 ? '' : 's'} without activity.
               </p>
               <div className="space-y-5">
                 <div>
@@ -296,10 +304,10 @@ function Settings() {
                   >
                     <option value={1}>1 hour</option>
                     <option value={8}>8 hours</option>
-                    <option value={24}>24 hours (recommended)</option>
+                    <option value={24}>24 hours</option>
                   </select>
                   <p className="text-xs text-slate-400 mt-1.5">
-                    Deployed logout uses 24h today. Saving here stores the preference for future wiring.
+                    Idle sign-out stays at 1 hour until this choice is saved.
                   </p>
                 </div>
                 <div>
@@ -332,7 +340,12 @@ function Settings() {
               </div>
               {canConfigureSystem && (
                 <div className="flex justify-end mt-4">
-                  <button type="button" onClick={saveOrgSettings} disabled={orgSaving} className="btn-primary">
+                  <button
+                    type="button"
+                    onClick={() => saveOrgSettings({ sessionTimeoutConfigured: true })}
+                    disabled={orgSaving}
+                    className="btn-primary"
+                  >
                     {orgSaving ? 'Saving…' : 'Save security settings'}
                   </button>
                 </div>

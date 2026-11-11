@@ -1,4 +1,5 @@
 import {
+  additionalToolLabel,
   hasImplementationDocumentation,
   normalizeImplementationDocumentation,
   splitMultiValues,
@@ -121,6 +122,27 @@ export default function ImplementationDocumentationView({ value, compactEmpty = 
           </div>
         )}
       </PlatformView>
+
+      {(docs.additionalTools || []).length > 0 && (
+        <div className="rounded-xl border border-slate-100 p-4 space-y-3">
+          <h4 className="text-sm font-semibold text-slate-800">Other tools</h4>
+          {docs.additionalTools.map((entry, index) => (
+            <div key={`${entry.tool}-${index}`} className="space-y-1.5">
+              <p className="text-sm font-medium text-slate-800">
+                {entry.tool === 'other'
+                  ? entry.customSoftwareName || 'Other'
+                  : additionalToolLabel(entry.tool)}
+              </p>
+              {entry.links.map((link, linkIndex) => (
+                <div key={`${link.url}-${linkIndex}`} className="grid grid-cols-[110px_1fr] gap-2 text-sm">
+                  <span className="text-slate-500">{link.label || 'Link'}</span>
+                  <LinkList href={link.url} fallbackLabel={link.label || 'Open link'} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

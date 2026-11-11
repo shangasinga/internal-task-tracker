@@ -14,10 +14,14 @@ export async function fetchActiveUsers() {
 }
 
 export function usersToSelectOptions(users) {
-  return (users || []).map((u) => ({
-    value: u.email,
-    label: u.displayName || u.email?.split('@')[0] || u.email,
-  }));
+  return (Array.isArray(users) ? users : []).map((user) => {
+    const email = typeof user?.email === 'string' ? user.email : '';
+    const name = typeof user?.displayName === 'string' ? user.displayName : '';
+    return {
+      value: email,
+      label: name || (email.includes('@') ? email.split('@')[0] : email),
+    };
+  }).filter((option) => option.value);
 }
 
 export function useActiveUsers() {

@@ -1,9 +1,11 @@
 import { writeBatch, serverTimestamp, collection, doc } from "firebase/firestore";
+import { recordCommunication } from "../../../../lib/requestCollaboration";
 import React, { useMemo, useRef, useState } from "react";
 import { EnvelopeIcon } from "@heroicons/react/24/outline";
 import { db } from "../../../../../firebaseConfig";
 import { useAuth } from "../../../../hooks/AuthContext";
 import { getIntakeDocRef } from "../../../../utils/requestUtils";
+import { displayText } from "../../../../utils/displayText";
 import {
   buildInquiryZapierPayload,
   buildInquiryEmailHtml,
@@ -20,8 +22,10 @@ import InquiryFormatToolbar, { InquiryEmailPreview } from "../../../../component
 
 const TEMPLATES = getInquiryTemplates();
 
-function RequestInquiries({ onClose, row }) {
-  const requestor = row.requestor || row.requestedBy || "";
+function RequestInquiries({ onClose, row, embedded = false, onSent }) {
+  const requestor = displayText(row.requestor || row.requestedBy || row.requesterEmail);
+  const systems = displayText(row.systems_involved || row.systemsInvolved || row.systems);
+  const description = displayText(row.improvement_description || row.description);
   const [inquiriesData, setInquiriesData] = useState({
     inquirySubject: "",
     inquiryGreeting: "",
@@ -62,37 +66,35 @@ function RequestInquiries({ onClose, row }) {
   };
 
   const previewPayload = useMemo(() => {
-    const base = {
-      ...inquiriesData,
-      sentBy: currentUser?.email || "",
-    };
-    const emailFields = {
-      subject: inquiriesData.inquirySubject || "Inquiry preview",
-      message: inquiriesData.inquiryMessage,
-      greeting: inquiriesData.inquiryGreeting,
-      closing: inquiriesData.inquiryClosing,
-      sentBy: currentUser?.email || "",
-      requestor,
-      rowId: row.row_id || row.id?.slice(0, 8),
-      systems: row.systems_involved || row.systemsInvolved,
-      description: row.improvement_description || row.description,
-      submittedDate: row.timestamp,
-      actionRequired: inquiriesData.actionRequired,
-    };
-    return {
-      html: buildInquiryEmailHtml(emailFields),
-      plain: buildInquiryEmailPlain(emailFields),
-    };
-  }, [inquiriesData, currentUser?.email, requestor, row]);
+    try {
+      const emailFields = {
+        subject: inquiriesData.inquirySubject || "Inquiry preview",
+        message: inquiriesData.inquiryMessage,
+        greeting: inquiriesData.inquiryGreeting,
+        closing: inquiriesData.inquiryClosing,
+        sentBy: currentUser?.email || "",
+        requestor,
+        rowId: displayText(row.row_id || row.ticketNumber || row.id).slice(0, 24),
+        systems,
+        description,
+        submittedDate: displayText(row.timestamp || row.createdAt || row.submittedAt),
+        actionRequired: inquiriesData.actionRequired,
+      };
+      return {
+        html: buildInquiryEmailHtml(emailFields),
+        plain: buildInquiryEmailPlain(emailFields),
+      };
+    } catch {
+      return { html: "", plain: "Preview unavailable." };
+    }
+  }, [inquiriesData, currentUser?.email, requestor, systems, description, row]);
 
   const sendDataToZapier = async (data) => {
     const result = await notifyInquiryZapier(data);
-    if (!result.sent) {
+    if (!result.queued) {
       return {
         success: false,
-        error: result.skipped
-          ? "Inquiry webhook is not configured."
-          : "Failed to send notification. Please try again or contact support.",
+        error: "Failed to queue the notification. Please try again or contact support.",
       };
     }
     return { success: true, data: result };
@@ -100,6 +102,10 @@ function RequestInquiries({ onClose, row }) {
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
+    if (!requestor) {
+      setError("This request has no requester email, so the inquiry cannot be addressed.");
+      return;
+    }
     if (!inquiriesData.inquirySubject) {
       setError("A subject is required before the email can be sent.");
       return;
@@ -146,13 +152,38 @@ function RequestInquiries({ onClose, row }) {
 
       const sentToZapier = await sendDataToZapier(zapierPayload);
 
+      try {
+        const cc = String(inquiriesData.inquiryReceivers || "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        await recordCommunication({
+          row,
+          communication: {
+            kind: "follow_up",
+            to: requestor ? [requestor] : [],
+            cc,
+            subject: inquiriesData.inquirySubject,
+            textBody: zapierPayload.inquiryMessagePlain || inquiriesData.inquiryMessage,
+            status: sentToZapier.success ? "sent" : "failed",
+            errorMessage: sentToZapier.success ? "" : sentToZapier.error || "",
+            createdBy: currentUser?.email || "",
+          },
+        });
+      } catch (commErr) {
+        console.warn("Communication history skipped:", commErr.message);
+      }
+
       if (!sentToZapier.success) setError(sentToZapier.error);
 
       setIsSuccess(true);
-      setTimeout(() => {
-        setIsSuccess(false);
-        onClose();
-      }, 1200);
+      onSent?.();
+      if (!embedded) {
+        setTimeout(() => {
+          setIsSuccess(false);
+          onClose?.();
+        }, 1200);
+      }
     } catch (err) {
       console.error("Error saving inquiry:", err);
       setError("Failed to send inquiry. Please try again.");
@@ -161,27 +192,10 @@ function RequestInquiries({ onClose, row }) {
     }
   };
 
-  const taskLabel = row.row_id || row.id?.slice(0, 8);
+  const taskLabel = displayText(row.row_id || row.ticketNumber || row.id).slice(0, 24);
 
-  return (
-    <ModalShell
-      isOpen
-      onClose={onClose}
-      icon={EnvelopeIcon}
-      context={taskLabel}
-      title="Contact requestor"
-      subtitle="Compose a formatted email — Zapier should use inquiryMessageHtml for the HTML body field."
-      size="lg"
-      footer={
-        <ModalFooter
-          onCancel={onClose}
-          submitForm="inquiry-form"
-          submitLabel="Send formatted inquiry"
-          loading={isLoading}
-          disabled={isSuccess}
-        />
-      }
-    >
+  const formBody = (
+    <>
       <ModalAlert type="error" message={error && !isSuccess ? error : null} />
       <ModalAlert type="success" message={isSuccess ? "Formatted inquiry sent successfully." : null} />
 
@@ -209,10 +223,10 @@ function RequestInquiries({ onClose, row }) {
             </p>
             <p>
               <span className="text-slate-500">Systems:</span>{" "}
-              {row.systems_involved || row.systemsInvolved || "—"}
+              {systems || "—"}
             </p>
-            <p className="text-slate-700 whitespace-pre-wrap line-clamp-4">
-              {row.improvement_description || row.description || "—"}
+            <p className="text-slate-700 whitespace-pre-wrap break-words leading-relaxed max-h-48 overflow-y-auto">
+              {description || "—"}
             </p>
           </div>
         </ModalFormSection>
@@ -303,7 +317,39 @@ function RequestInquiries({ onClose, row }) {
             <InquiryEmailPreview html={previewPayload.html} plain={previewPayload.plain} />
           )}
         </ModalFormSection>
+        {embedded && (
+          <button type="submit" className="btn-primary w-full" disabled={isLoading || isSuccess}>
+            {isLoading ? "Sending…" : "Send formatted inquiry"}
+          </button>
+        )}
       </form>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="space-y-4 pt-2 border-t border-slate-100">{formBody}</div>;
+  }
+
+  return (
+    <ModalShell
+      isOpen
+      onClose={onClose}
+      icon={EnvelopeIcon}
+      context={taskLabel}
+      title="Contact requestor"
+      subtitle="Compose a formatted email. The message stays readable on a small screen."
+      size="xl"
+      footer={
+        <ModalFooter
+          onCancel={onClose}
+          submitForm="inquiry-form"
+          submitLabel="Send formatted inquiry"
+          loading={isLoading}
+          disabled={isSuccess}
+        />
+      }
+    >
+      {formBody}
     </ModalShell>
   );
 }

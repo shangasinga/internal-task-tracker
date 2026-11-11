@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ClipboardDocumentListIcon,
   EnvelopeIcon,
-  RocketLaunchIcon,
 } from '@heroicons/react/24/outline';
 import SidePanel from '../../../../components/shared/SidePanel';
 import StatusBadge from '../../../../components/shared/StatusBadge';
@@ -31,17 +30,37 @@ import { useActiveUsers, usersToSelectOptions } from '../../../../hooks/useActiv
 import {
   fetchIntakeActivity,
   assignIntakeTask,
+  saveRequestCategory,
   updateIntakeTaskStatus,
   updateIntakeImplementationDocs,
 } from '../../../../lib/taskService';
+import { setRequestFlags } from '../../../../lib/requestCollaboration';
 import ImplementationDocumentationForm from './ImplementationDocumentationForm';
 import ImplementationDocumentationView from './ImplementationDocumentationView';
+import RequestInquiries from './RequestInquiries';
+import { fetchRequestCategories } from '../../../../lib/requestCategories';
+import { UNCATEGORIZED_LABEL } from '../../../../lib/categoryTag';
+import { displayText } from '../../../../utils/displayText';
+import SectionErrorBoundary from '../../../../components/shared/SectionErrorBoundary';
+import {
+  RequestAttachmentsSection,
+  RequestMessageHistory,
+  RequestNotesSection,
+  RequestTimeSection,
+} from './RequestRecordSections';
+
+function fieldText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return displayText(value);
+}
 
 function DetailField({ label, value }) {
+  const text = fieldText(value);
   return (
     <div>
       <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="mt-0.5 text-sm font-medium text-slate-800 break-words">{value || '—'}</p>
+      <p className="mt-0.5 text-sm font-medium text-slate-800 break-words">{text || '—'}</p>
     </div>
   );
 }
@@ -50,9 +69,6 @@ export default function TaskSidePanel({
   row,
   onClose,
   onRefresh,
-  canConvert,
-  onConvert,
-  onInquire,
   initialSection = 'overview',
 }) {
   const { currentUser } = useAuth();
@@ -62,22 +78,40 @@ export default function TaskSidePanel({
 
   const [section, setSection] = useState(initialSection);
   const [activity, setActivity] = useState([]);
+  const [activityLimit, setActivityLimit] = useState(30);
   const [activityLoading, setActivityLoading] = useState(true);
+  const [activityError, setActivityError] = useState('');
+  const [messageReload, setMessageReload] = useState(0);
+  const [needsClarification, setNeedsClarification] = useState(!!row?.needsClarification);
+  const [needsRework, setNeedsRework] = useState(!!row?.needsRework);
+  const [flagReason, setFlagReason] = useState(fieldText(row?.flagReason));
+  const [deferralReviewDate, setDeferralReviewDate] = useState(
+    fieldText(row?.deferralReviewDate).slice(0, 10)
+  );
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
   const [docErrors, setDocErrors] = useState({});
 
-  const [assignTo, setAssignTo] = useState(row?.assignedTo || row?.assigned_to || '');
+  const [assignTo, setAssignTo] = useState(fieldText(row?.assignedTo || row?.assigned_to));
   const [assignNotes, setAssignNotes] = useState('');
+  const [categoryTag, setCategoryTag] = useState(
+    typeof row?.categoryTag === 'string' && row.categoryTag !== 'other' ? row.categoryTag : ''
+  );
+  const [categories, setCategories] = useState([]);
+  const selectedCategory = categories.find((item) => item.tag === categoryTag);
+  const categoryPayload = {
+    categoryTag: categoryTag || '',
+    categoryName: selectedCategory?.name || row?.categoryName || categoryTag || '',
+  };
 
   const currentStatus = normalizeTaskStatus(row?.status || row?.request_status || 'new');
   const [status, setStatus] = useState(currentStatus);
   const [priority, setPriority] = useState(
     (row?.priority || row?.request_priority || 'medium').toString().toLowerCase()
   );
-  const [closureDays, setClosureDays] = useState(row?.estimated_closure_days || '');
-  const [observation, setObservation] = useState(row?.observation || '');
+  const [closureDays, setClosureDays] = useState(fieldText(row?.estimated_closure_days));
+  const [observation, setObservation] = useState(fieldText(row?.observation));
   const [implDocs, setImplDocs] = useState(() =>
     normalizeImplementationDocumentation(row?.implementationDocumentation)
   );
@@ -90,32 +124,55 @@ export default function TaskSidePanel({
     if (!row?.id) return;
     setStatus(normalizeTaskStatus(row?.status || row?.request_status || 'new'));
     setPriority((row?.priority || row?.request_priority || 'medium').toString().toLowerCase());
-    setClosureDays(row?.estimated_closure_days || '');
-    setObservation(row?.observation || '');
-    setAssignTo(row?.assignedTo || row?.assigned_to || '');
+    setClosureDays(fieldText(row?.estimated_closure_days));
+    setObservation(fieldText(row?.observation));
+    setAssignTo(fieldText(row?.assignedTo || row?.assigned_to));
+    setCategoryTag(typeof row?.categoryTag === 'string' && row.categoryTag !== 'other' ? row.categoryTag : '');
+    setNeedsClarification(!!row?.needsClarification);
+    setNeedsRework(!!row?.needsRework);
+    setFlagReason(fieldText(row?.flagReason));
+    setDeferralReviewDate(fieldText(row?.deferralReviewDate).slice(0, 10));
     setImplDocs(normalizeImplementationDocumentation(row?.implementationDocumentation));
     setDocErrors({});
-  }, [row?.id, row?.status, row?.request_status, row?.implementationDocumentation]);
+  }, [row?.id, row?.status, row?.request_status, row?.implementationDocumentation, row?.categoryTag]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchRequestCategories()
+      .then((items) => {
+        if (mounted) setCategories(items);
+      })
+      .catch(() => {
+        if (mounted) setCategories([]);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [row?.id]);
 
   useEffect(() => {
     if (!row?.id) return;
     let mounted = true;
     setActivityLoading(true);
-    fetchIntakeActivity(row).then((items) => {
-      if (mounted) {
-        setActivity(items);
-        setActivityLoading(false);
-      }
-    });
+    setActivityError('');
+    fetchIntakeActivity(row)
+      .then((items) => {
+        if (mounted) setActivity(items);
+      })
+      .catch((err) => {
+        if (mounted) setActivityError(err.message || 'Activity could not be loaded.');
+      })
+      .finally(() => {
+        if (mounted) setActivityLoading(false);
+      });
     return () => { mounted = false; };
   }, [row?.id, success]);
 
   if (!row) return null;
 
   const title =
-    row.title ||
-    row.improvement_description ||
-    `Task ${row.row_id || row.id?.slice(0, 8)}`;
+    displayText(row.title || row.improvement_description) ||
+    `Task ${displayText(row.row_id || row.ticketNumber || row.id).slice(0, 8)}`;
   const displayStatus = getRequestStatus(row);
   const displayPriority = getRequestPriority(row);
   const due = getRequestDueDate(row);
@@ -123,18 +180,100 @@ export default function TaskSidePanel({
     parseRequestDate(row.createdAt) ||
     parseRequestDate(row.created_at) ||
     parseRequestDate(row.timestamp);
-  const overdue = due && isOverdue(due) && displayStatus !== 'Done';
-  const linked = row.projectId || row.linkedProjectId;
-  const taskLabel = row.row_id || row.id?.slice(0, 8);
-  const showImplDocsForm = status === 'done';
-  const isAlreadyDone = currentStatus === 'done';
+  const overdue = due && isOverdue(due) && currentStatus !== 'solved';
+  const taskLabel = displayText(row.row_id || row.ticketNumber || row.id).slice(0, 24);
+  const showImplDocsForm = status === 'solved';
+  const isAlreadyDone = currentStatus === 'solved';
   const canEditWorkflow = canAssignTasks;
 
   const priorityTabs = PRIORITIES.map((p) => ({ id: p.value, label: p.label }));
 
   const reloadActivity = async () => {
-    const items = await fetchIntakeActivity(row);
-    setActivity(items);
+    try {
+      setActivityError('');
+      setActivity(await fetchIntakeActivity(row));
+    } catch (err) {
+      setActivityError(err.message || 'Activity could not be loaded.');
+    }
+  };
+
+  const handleAssignToMe = async () => {
+    const me = currentUser?.email || '';
+    setAssignTo(me);
+    setError('');
+    setSuccess('');
+    if (!canEditWorkflow) {
+      setError('You do not have permission to assign tasks.');
+      return;
+    }
+    if (!me) return;
+    setSaving(true);
+    try {
+      await assignIntakeTask({
+        row,
+        assignedTo: me,
+        assignedBy: me,
+        notes: assignNotes,
+        currentUserEmail: me,
+        ...categoryPayload,
+      });
+      setSuccess('Assigned to you.');
+      onRefresh?.();
+      await reloadActivity();
+    } catch (err) {
+      setError(err.message || 'Failed to assign task.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFlags = async () => {
+    setError('');
+    setSuccess('');
+    if (!canEditWorkflow) {
+      setError('You do not have permission to update flags.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await setRequestFlags({
+        row,
+        needsClarification,
+        needsRework,
+        reason: flagReason,
+        currentUserEmail: currentUser?.email,
+      });
+      setSuccess('Flags saved.');
+      onRefresh?.();
+      await reloadActivity();
+    } catch (err) {
+      setError(err.message || 'Flags could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveCategory = async () => {
+    setError('');
+    setSuccess('');
+    if (!canEditWorkflow) {
+      setError('You do not have permission to set a category.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveRequestCategory({
+        row,
+        ...categoryPayload,
+        currentUserEmail: currentUser?.email,
+      });
+      setSuccess(categoryPayload.categoryTag ? 'Category saved.' : 'Category cleared. This request counts as Other.');
+      onRefresh?.();
+    } catch (err) {
+      setError(err.message || 'Category could not be saved.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAssign = async () => {
@@ -156,6 +295,7 @@ export default function TaskSidePanel({
         assignedBy: currentUser?.email,
         notes: assignNotes,
         currentUserEmail: currentUser?.email,
+        ...categoryPayload,
       });
       setSuccess('Task assigned.');
       onRefresh?.();
@@ -179,13 +319,20 @@ export default function TaskSidePanel({
       setError('Estimated completion days (1–90) is required.');
       return;
     }
-    if ((status === 'done' || status === 'cancelled') && !observation?.trim()) {
-      setError('Add a short observation when marking Done or Cancelled.');
+    const reopening = currentStatus === 'solved' && status === 'wip';
+    if ((status === 'solved' || status === 'on_hold' || status === 'deferred' || reopening) && !observation?.trim()) {
+      setError(
+        status === 'solved'
+          ? 'Add a short observation when marking Solved.'
+          : reopening
+            ? 'Add a reason when reopening a solved request.'
+            : 'A reason is required for On Hold or Deferred.'
+      );
       return;
     }
 
     let docsPayload;
-    if (status === 'done') {
+    if (status === 'solved') {
       const { isValid, errors, normalized } = validateImplementationDocumentation(implDocs);
       if (!isValid) {
         setDocErrors(errors);
@@ -211,6 +358,7 @@ export default function TaskSidePanel({
         triageSize: row.triageSize || '',
         observation,
         currentUserEmail: currentUser?.email,
+        ...(status === 'deferred' && deferralReviewDate ? { deferralReviewDate } : {}),
         ...(docsPayload ? { implementationDocumentation: docsPayload } : {}),
       });
       if (docsPayload) setImplDocs(docsPayload);
@@ -259,8 +407,13 @@ export default function TaskSidePanel({
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'workflow', label: 'Workflow' },
+    { id: 'notes', label: 'Notes' },
+    { id: 'messages', label: 'Messages' },
     { id: 'activity', label: 'Activity' },
   ];
+
+  const pauseReason = row.onHoldReason || row.deferralReason || (currentStatus === 'on_hold' || currentStatus === 'deferred' ? row.observation : '');
+  const visibleActivity = Array.isArray(activity) ? activity.slice(0, activityLimit) : [];
 
   return (
     <SidePanel
@@ -269,21 +422,32 @@ export default function TaskSidePanel({
       icon={ClipboardDocumentListIcon}
       context={taskLabel}
       title={title}
-      subtitle={`${row.type || row.improvement_type || 'Intake'} · ${displayPriority} priority`}
+      subtitle={`${displayText(row.type || row.improvement_type) || 'Intake'} · ${displayPriority} priority`}
+      width={
+        status === 'solved'
+          ? 'w-full sm:max-w-[48rem] lg:max-w-[64rem]'
+          : 'w-full sm:max-w-[42rem] lg:max-w-[56rem]'
+      }
       footer={
-        <div className="flex flex-wrap items-center gap-2 w-full">
-          {onInquire && (
-            <button type="button" className="btn-secondary text-xs" onClick={onInquire}>
-              <EnvelopeIcon className="h-4 w-4 inline mr-1" />
-              Contact requestor
+        <div className="flex flex-col gap-2 w-full">
+          {section === 'workflow' && canEditWorkflow && (
+            <button
+              type="button"
+              className="btn-primary w-full"
+              onClick={handleStatusSave}
+              disabled={saving}
+            >
+              {saving
+                ? 'Saving…'
+                : status === 'solved'
+                  ? 'Mark request solved'
+                  : 'Apply workflow changes'}
             </button>
           )}
-          {canConvert && onConvert && !linked && (
-            <button type="button" className="btn-primary text-xs ml-auto" onClick={onConvert}>
-              <RocketLaunchIcon className="h-4 w-4 inline mr-1" />
-              Convert to project
-            </button>
-          )}
+          <button type="button" className="btn-secondary text-sm" onClick={() => setSection('messages')}>
+            <EnvelopeIcon className="h-4 w-4 inline mr-1" />
+            Contact requestor
+          </button>
         </div>
       }
     >
@@ -292,11 +456,8 @@ export default function TaskSidePanel({
         {overdue && (
           <span className="badge bg-red-50 text-red-700 ring-1 ring-red-200">Overdue</span>
         )}
-        {linked && (
-          <span className="badge bg-amber-50 text-amber-800 ring-1 ring-amber-200">Linked to project</span>
-        )}
-        {row.suggestConversion && (
-          <span className="badge bg-sky-50 text-sky-800 ring-1 ring-sky-200">Conversion suggested</span>
+        {row.classification === 'project' && (
+          <span className="badge bg-amber-50 text-amber-800 ring-1 ring-amber-200">Project</span>
         )}
       </div>
 
@@ -311,11 +472,29 @@ export default function TaskSidePanel({
             <section>
               <h3 className="section-label !mb-2">Description</h3>
               <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap rounded-xl bg-slate-50 border border-slate-100 p-4">
-                {row.description || row.improvement_description || '—'}
+                {displayText(row.description || row.improvement_description) || '—'}
+              </p>
+            </section>
+            <section className="rounded-xl border border-slate-200 bg-white p-4">
+              <h3 className="text-sm font-semibold text-slate-800">Similar solved work</h3>
+              <p className="mt-1 text-sm text-slate-500 leading-relaxed">
+                When a request is created, a short note can list solved requests that look similar and the links already saved on them.
+              </p>
+              <p className="mt-3 text-sm text-slate-600 rounded-lg bg-slate-50 border border-slate-100 px-3 py-3">
+                No suggestion yet.
               </p>
             </section>
             <div className="grid grid-cols-2 gap-4">
               <DetailField label="Assigned to" value={row.assignedTo || row.assigned_to || 'Unassigned'} />
+              <DetailField
+                label="Category"
+                value={
+                  row.categoryTag && row.categoryTag !== 'other'
+                    ? row.categoryName || row.categoryTag
+                    : UNCATEGORIZED_LABEL
+                }
+              />
+              <DetailField label="Assigned by" value={row.assigned_by || '—'} />
               <DetailField label="Requested by" value={row.requestedBy || row.requestor} />
               <DetailField
                 label="Systems"
@@ -336,18 +515,67 @@ export default function TaskSidePanel({
               />
               <DetailField
                 label="Created"
-                value={created ? created.toLocaleDateString() : row.timestamp || '—'}
+              value={
+                created instanceof Date && !Number.isNaN(created.getTime())
+                  ? created.toLocaleDateString()
+                  : fieldText(row.timestamp) || '—'
+              }
               />
               <DetailField label="Due" value={due ? String(due).slice(0, 10) : '—'} />
+              <DetailField
+                label="SLA"
+                value={
+                  currentStatus === 'on_hold' || currentStatus === 'deferred'
+                    ? 'Paused'
+                    : overdue
+                      ? 'Overdue'
+                      : due
+                        ? 'On track'
+                        : 'No due date'
+                }
+              />
               {row.estimatedHours != null && Number(row.estimatedHours) > 0 && (
                 <DetailField label="Est. hours" value={row.estimatedHours} />
               )}
             </div>
+            {(pauseReason || row.deferralReviewDate || row.statusBeforePause) && (
+              <section>
+                <h3 className="section-label !mb-2">Pause</h3>
+                <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words rounded-xl bg-slate-50 border border-slate-100 p-4 space-y-1">
+                  {fieldText(row.statusBeforePause) && <p>Resume to {fieldText(row.statusBeforePause)}.</p>}
+                  {fieldText(row.deferralReviewDate) && <p>Review date {fieldText(row.deferralReviewDate).slice(0, 10)}.</p>}
+                  {fieldText(pauseReason) && <p>{fieldText(pauseReason)}</p>}
+                </div>
+              </section>
+            )}
+            {(row.needsClarification || row.needsRework) && (
+              <section>
+                <h3 className="section-label !mb-2">Flags</h3>
+                <p className="text-sm text-slate-700 leading-relaxed break-words">
+                  {[row.needsClarification ? 'Needs clarification' : '', row.needsRework ? 'Needs rework' : ''].filter(Boolean).join(' · ')}
+                  {fieldText(row.flagReason) ? `. ${fieldText(row.flagReason)}` : ''}
+                </p>
+              </section>
+            )}
+            <RequestAttachmentsSection
+              row={row}
+              canEdit={canEditWorkflow}
+              currentUser={currentUser}
+              onChanged={reloadActivity}
+            />
+            {(row.assignee_notes || row.assigneeNotes) && (
+              <section>
+                <h3 className="section-label !mb-2">Assignment note</h3>
+                <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap rounded-xl bg-amber-50 border border-amber-100 p-4">
+                  {fieldText(row.assignee_notes || row.assigneeNotes)}
+                </p>
+              </section>
+            )}
             {row.observation && (
               <section>
                 <h3 className="section-label !mb-2">Closing observation</h3>
                 <p className="text-sm text-slate-700 leading-relaxed rounded-xl bg-slate-50 border border-slate-100 p-4 whitespace-pre-wrap">
-                  {row.observation}
+                  {fieldText(row.observation)}
                 </p>
               </section>
             )}
@@ -375,11 +603,6 @@ export default function TaskSidePanel({
                 )}
               </section>
             )}
-            {row.conversionCriteriaMet?.length > 0 && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-                Conversion criteria met: {row.conversionCriteriaMet.join(', ')}
-              </p>
-            )}
           </div>
         )}
 
@@ -387,14 +610,37 @@ export default function TaskSidePanel({
           <div className="space-y-6">
             {!canEditWorkflow && (
               <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2">
-                You can view this workflow. Assigning and status updates require Team Lead or above.
+                You can view this workflow. Assigning and status updates require Member or Administrator.
               </p>
             )}
 
             <section>
+              <h3 className="text-sm font-semibold text-slate-800 mb-2">Category</h3>
+              <select
+                value={typeof categoryTag === 'string' ? categoryTag : ''}
+                onChange={(e) => setCategoryTag(e.target.value)}
+                className="form-input mb-2"
+                disabled={!canEditWorkflow || saving}
+              >
+                <option value="">{UNCATEGORIZED_LABEL}</option>
+                {categories.filter((item) => item?.tag && item.tag !== 'other').map((item) => (
+                  <option key={item.tag} value={item.tag}>{displayText(item.name) || item.tag}</option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 mb-2">
+                Optional. A request left as Other is still counted for administrators until a category is chosen.
+              </p>
+              <button
+                type="button"
+                className="btn-secondary w-full mb-4"
+                onClick={handleSaveCategory}
+                disabled={!canEditWorkflow || saving}
+              >
+                {saving ? 'Saving…' : 'Save category'}
+              </button>
               <h3 className="text-sm font-semibold text-slate-800 mb-2">Assign owner</h3>
               <select
-                value={assignTo}
+                value={fieldText(assignTo)}
                 onChange={(e) => setAssignTo(e.target.value)}
                 className="form-input mb-2"
                 disabled={!canEditWorkflow || saving}
@@ -404,6 +650,11 @@ export default function TaskSidePanel({
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
+              {(fieldText(row.assignee_notes || row.assigneeNotes)) && (
+                <p className="text-sm text-slate-700 whitespace-pre-wrap rounded-xl bg-amber-50 border border-amber-100 p-3 mb-2">
+                  {fieldText(row.assignee_notes || row.assigneeNotes)}
+                </p>
+              )}
               <textarea
                 rows={2}
                 value={assignNotes}
@@ -412,14 +663,24 @@ export default function TaskSidePanel({
                 placeholder="Handoff notes (optional)"
                 disabled={!canEditWorkflow || saving}
               />
-              <button
-                type="button"
-                className="btn-secondary w-full"
-                onClick={handleAssign}
-                disabled={!canEditWorkflow || saving}
-              >
-                {saving ? 'Saving…' : 'Confirm assignment'}
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  onClick={handleAssignToMe}
+                  disabled={!canEditWorkflow || saving}
+                >
+                  Assign to me
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  onClick={handleAssign}
+                  disabled={!canEditWorkflow || saving}
+                >
+                  {saving ? 'Saving…' : 'Confirm assignment'}
+                </button>
+              </div>
             </section>
 
             <section className="pt-5 border-t border-slate-100">
@@ -440,7 +701,7 @@ export default function TaskSidePanel({
                     type="number"
                     min={1}
                     max={90}
-                    value={closureDays}
+                    value={fieldText(closureDays)}
                     onChange={(e) => setClosureDays(e.target.value)}
                     className="form-input"
                     placeholder="14"
@@ -448,19 +709,77 @@ export default function TaskSidePanel({
                   />
                 </div>
               </div>
-              {(status === 'done' || status === 'cancelled') && (
-                <div className="mt-3">
-                  <label className="section-label">Observation *</label>
+              {(status === 'solved' || status === 'on_hold' || status === 'deferred' || (currentStatus === 'solved' && status === 'wip')) && (
+                <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50/40 p-4">
+                  <label className="section-label">
+                    {status === 'solved' ? 'Observation *' : 'Reason *'}
+                  </label>
                   <textarea
-                    rows={3}
-                    value={observation}
+                    rows={6}
+                    value={fieldText(observation)}
                     onChange={(e) => setObservation(e.target.value)}
-                    className="form-input resize-y"
-                    placeholder="Required when closing…"
+                    className="form-input resize-y min-h-[9rem]"
+                    placeholder={
+                      status === 'solved'
+                        ? 'What was done, and how was the request solved?'
+                        : currentStatus === 'solved' && status === 'wip'
+                          ? 'Why is this solved request being reopened?'
+                          : 'Why is this request on hold or deferred?'
+                    }
                     disabled={!canEditWorkflow || saving}
                   />
+                  {status === 'deferred' && (
+                    <div className="mt-3">
+                      <label className="section-label">Review date</label>
+                      <input
+                        type="date"
+                        value={deferralReviewDate}
+                        onChange={(e) => setDeferralReviewDate(e.target.value)}
+                        className="form-input"
+                        disabled={!canEditWorkflow || saving}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
+
+              <section className="pt-5 border-t border-slate-100 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-800">Clarification and rework</h3>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={needsClarification}
+                    onChange={(e) => setNeedsClarification(e.target.checked)}
+                    disabled={!canEditWorkflow || saving}
+                  />
+                  Needs clarification
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={needsRework}
+                    onChange={(e) => setNeedsRework(e.target.checked)}
+                    disabled={!canEditWorkflow || saving}
+                  />
+                  Needs rework
+                </label>
+                <textarea
+                  rows={3}
+                  value={fieldText(flagReason)}
+                  onChange={(e) => setFlagReason(e.target.value)}
+                  className="form-input resize-y min-h-[5rem]"
+                  placeholder="Why this flag is on (optional)"
+                  disabled={!canEditWorkflow || saving}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  onClick={handleFlags}
+                  disabled={!canEditWorkflow || saving}
+                >
+                  Save flags
+                </button>
+              </section>
 
               {showImplDocsForm && (
                 <div className="mt-5 pt-5 border-t border-slate-100">
@@ -472,21 +791,72 @@ export default function TaskSidePanel({
                   />
                 </div>
               )}
-
-              <button
-                type="button"
-                className="btn-primary w-full mt-4"
-                onClick={handleStatusSave}
-                disabled={!canEditWorkflow || saving}
-              >
-                {saving ? 'Saving…' : 'Apply workflow changes'}
-              </button>
             </section>
           </div>
         )}
 
+        {section === 'notes' && (
+          <SectionErrorBoundary label="Notes" resetKey={row.id}>
+          <div className="space-y-5">
+            <RequestNotesSection
+              row={row}
+              canEdit={canEditWorkflow}
+              currentUser={currentUser}
+              onChanged={reloadActivity}
+            />
+            <RequestTimeSection
+              row={row}
+              canEdit={canEditWorkflow}
+              currentUser={currentUser}
+              onChanged={reloadActivity}
+            />
+          </div>
+          </SectionErrorBoundary>
+        )}
+
+        {section === 'messages' && (
+          <SectionErrorBoundary label="Messages" resetKey={row.id}>
+          <div className="space-y-5">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-800">Follow-ups</h3>
+              <p className="text-sm text-slate-500 mt-0.5 leading-relaxed">
+                Messages sent to the requestor, and whether delivery was queued.
+              </p>
+            </div>
+            <RequestMessageHistory row={row} reloadKey={messageReload} />
+            {canEditWorkflow && (
+              <RequestInquiries
+                embedded
+                row={row}
+                onClose={() => {}}
+                onSent={() => {
+                  setMessageReload((n) => n + 1);
+                  reloadActivity();
+                }}
+              />
+            )}
+          </div>
+          </SectionErrorBoundary>
+        )}
+
         {section === 'activity' && (
-          <ActivityTimeline items={activity} loading={activityLoading} />
+          <SectionErrorBoundary label="Activity" resetKey={row.id}>
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-800">Request history</h3>
+              <p className="text-sm text-slate-500 mt-0.5 leading-relaxed">
+                Intake, assignment, status, comments, time, messages, files, and documentation.
+              </p>
+            </div>
+            <ActivityTimeline
+              items={visibleActivity}
+              loading={activityLoading}
+              error={activityError}
+              hasMore={activity.length > activityLimit}
+              onLoadMore={() => setActivityLimit((count) => count + 30)}
+            />
+          </div>
+          </SectionErrorBoundary>
         )}
       </div>
     </SidePanel>

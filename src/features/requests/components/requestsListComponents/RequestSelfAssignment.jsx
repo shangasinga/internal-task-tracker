@@ -6,6 +6,7 @@ import { db } from "../../../../../firebaseConfig";
 import { bumpAppMetrics, bumpUserMetrics } from "../../../../lib/firestore/metrics";
 import { useActiveUsers, usersToSelectOptions } from "../../../../hooks/useActiveUsers";
 import { getIntakeDocRef } from "../../../../utils/requestUtils";
+import { queueZapierEvent } from "../../../../lib/zapier";
 import ModalShell from "../../../../components/shared/ModalShell";
 import ModalFooter from "../../../../components/shared/ModalFooter";
 import ModalAlert from "../../../../components/shared/ModalAlert";
@@ -53,23 +54,6 @@ function RequestSelfAssignment({ onClose, row, onSuccess }) {
     if (error) setError("");
   };
 
-  const sendDataToZapier = async (data) => {
-    try {
-      const response = await fetch(import.meta.env.VITE_SELF_ASSIGNMENT_HOOKS, {
-        method: "POST",
-        body: JSON.stringify(data),
-      });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      return { success: true, data: await response.json() };
-    } catch (err) {
-      console.error("Error sending data to Zapier", err);
-      return {
-        success: false,
-        error: "Failed to send notification. Please try again or contact support.",
-      };
-    }
-  };
-
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     setError("");
@@ -109,17 +93,17 @@ function RequestSelfAssignment({ onClose, row, onSuccess }) {
       bumpUserMetrics(batch, assigneeData.assigned_to, { totalAssigned: 1 });
       await batch.commit();
 
-      const sentToZapier = await sendDataToZapier({
+      await queueZapierEvent("task_assigned", {
         ...assigneeData,
+        assigned_date: undefined,
         row_id: row.row_id,
+        taskId: row.id,
+        requestId: row.id,
         departments: row.departments,
         improvement_description: row.improvement_description,
         systems_involved: row.systems_involved,
         requestor: row.requestor,
-        timestamp: row.timestamp,
       });
-
-      if (!sentToZapier.success) setError(sentToZapier.error);
 
       setIsSuccess(true);
       onSuccess?.();

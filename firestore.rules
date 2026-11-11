@@ -6,172 +6,318 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    function emailKey() {
+      return request.auth.token.email is string ? request.auth.token.email.lower() : '';
     }
 
-    function role() {
-      return getUserData().role;
+    // Email document first, then the legacy uid document.
+    // A missing profile is an inactive sentinel so get() is never called on a document that is not there.
+    function userDoc() {
+      return emailKey() != '' && exists(/databases/$(database)/documents/users/$(emailKey()))
+        ? get(/databases/$(database)/documents/users/$(emailKey())).data
+        : exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+          : { role: '', status: 'disabled', isActive: false };
     }
 
-    // Canonical snake_case + legacy hyphen / Admin aliases
-    function isSuperAdmin() {
-      return isAuthenticated() && (
-        role() == 'super_admin' || role() == 'super-admin'
-      );
+    // Bind the profile once. Repeating userDoc() inside every comparison
+    // blows past the rules expression limit and denies a valid account.
+    function roleName(data) {
+      return !('role' in data) || !(data.role is string) || data.role == ''
+        ? 'viewer'
+        : data.role == 'admin' || data.role == 'Admin' || data.role == 'administrator' || data.role == 'Administrator'
+          || data.role == 'super_admin' || data.role == 'super-admin'
+        ? 'admin'
+        : data.role == 'member' || data.role == 'Member' || data.role == 'team_lead'
+          || data.role == 'team-lead' || data.role == 'contributor' || data.role == 'team-member'
+        ? 'member'
+        : 'viewer';
+    }
+
+    function active(data) {
+      return (!('isActive' in data) || data.isActive != false)
+        && (
+          !('status' in data)
+          || (data.status != 'disabled' && data.status != 'Disabled'
+              && data.status != 'deactivated' && data.status != 'Deactivated'
+              && data.status != 'invited' && data.status != 'Invited')
+        );
     }
 
     function isAdmin() {
-      return isSuperAdmin() || (
-        isAuthenticated() && (
-          role() == 'admin' || role() == 'Admin'
-        )
-      );
+      return isAuthenticated() && active(userDoc()) && roleName(userDoc()) == 'admin';
     }
 
-    function isTeamLead() {
-      return isAdmin() || (
-        isAuthenticated() && (
-          role() == 'team_lead' || role() == 'team-lead'
-        )
-      );
+    function invitesRequired() {
+      return !exists(/databases/$(database)/documents/org/settings)
+        || !('requirePreEnrollment' in get(/databases/$(database)/documents/org/settings).data)
+        || get(/databases/$(database)/documents/org/settings).data.requirePreEnrollment != false;
     }
 
-    function isContributor() {
-      return isTeamLead() || (
-        isAuthenticated() && (
-          role() == 'contributor' || role() == 'team-member'
-        )
-      );
+    // First login writes users/{email}. The auth uid is not the document id.
+    function creatingOwnProfile(userId) {
+      return emailKey() != ''
+        && userId == emailKey()
+        && request.resource.data.email == emailKey()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role is string
+        && request.resource.data.isActive == true
+        && request.resource.data.status == 'active'
+        && (
+          (
+            exists(/databases/$(database)/documents/preEnrolledUsers/$(emailKey()))
+            && request.resource.data.role == roleName(
+              get(/databases/$(database)/documents/preEnrolledUsers/$(emailKey())).data
+            )
+          )
+          || (
+            !exists(/databases/$(database)/documents/preEnrolledUsers/$(emailKey()))
+            && !invitesRequired()
+            && request.resource.data.role == 'viewer'
+          )
+        );
     }
 
-    function isActiveUser() {
-      return isAuthenticated() && getUserData().isActive != false;
+    function canReadApp() {
+      return isAuthenticated() && active(userDoc());
     }
 
-    function isOwner(userId) {
-      return request.auth.uid == userId;
+    function canMutate() {
+      return isAuthenticated() && active(userDoc()) && roleName(userDoc()) != 'viewer';
     }
 
+    // --- users ---
     match /users/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId) || isSuperAdmin();
-      allow update: if isSuperAdmin()
-        || isAdmin()
-        || (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['role', 'isActive']));
-      allow delete: if isSuperAdmin();
+      allow create: if isAdmin() || (isAuthenticated() && creatingOwnProfile(userId));
+      allow update: if isAdmin()
+        || (isAuthenticated()
+            && (request.auth.uid == userId || emailKey() == userId)
+            && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['role', 'status', 'isActive']));
+      allow delete: if isAdmin();
     }
 
     match /preEnrolledUsers/{email} {
       allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin() || (emailKey() != '' && email.lower() == emailKey());
     }
 
-    // Canonical intake (Zapier should write here)
-    match /tasks/{taskId} {
-      allow read: if isActiveUser();
-      allow create: if isActiveUser();
-      allow update: if isActiveUser() && (
-        isAdmin() || isContributor()
-      );
-      allow delete: if isSuperAdmin() || (isAdmin() && resource.data.status == 'cancelled');
-      match /activity/{eventId} {
-        allow read: if isActiveUser();
-        allow create: if isContributor();
-        allow update, delete: if isAdmin();
-      }
-    }
-
-    // Legacy Zapier intake — keep until fully migrated
+    // --- v2 canonical requests ---
     match /requests/{requestId} {
-      allow read: if isActiveUser();
-      allow create: if isActiveUser();
-      allow update: if isActiveUser() && isContributor();
+      allow read: if canReadApp();
+      allow create: if false; // Cloud Functions / Admin SDK only (Phase 4)
+      allow update: if canMutate()
+        && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['ticketNumber', 'sourceResponseId', 'schemaVersion']);
       allow delete: if isAdmin();
+
+      match /auditEvents/{eventId} {
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update, delete: if false;
+      }
+
+      match /communications/{communicationId} {
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update: if isAdmin();
+        allow delete: if false;
+      }
+
       match /activity/{eventId} {
-        allow read: if isActiveUser();
-        allow create: if isContributor();
-        allow update, delete: if isAdmin();
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update, delete: if false;
+      }
+
+      match /comments/{commentId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.authorEmail == emailKey()
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 4000;
+        allow update, delete: if false;
+      }
+
+      match /timeLogs/{logId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.userEmail == emailKey()
+          && request.resource.data.hours is number
+          && request.resource.data.hours > 0
+          && request.resource.data.hours <= 24;
+        allow update, delete: if false;
+      }
+
+      match /attachments/{attachmentId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.uploadedBy == emailKey()
+          && request.resource.data.fileName is string
+          && request.resource.data.url is string;
+        allow delete: if canMutate();
+        allow update: if false;
       }
     }
 
-    match /projects/{projectId} {
-      allow read: if isActiveUser();
-      allow create: if isAdmin();
-      allow update: if isAdmin() || isTeamLead();
-      allow delete: if isSuperAdmin();
-      match /history/{eventId} {
-        allow read: if isActiveUser();
-        allow create: if isContributor();
-        allow update, delete: if isAdmin();
-      }
+    match /notifications/{notificationId} {
+      allow read: if canReadApp() && resource.data.recipientEmail == emailKey();
+      allow create: if canMutate()
+        && request.resource.data.recipientEmail is string
+        && request.resource.data.title is string
+        && request.resource.data.read == false;
+      allow update: if canReadApp()
+        && resource.data.recipientEmail == emailKey()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if false;
     }
 
-    match /projectTasks/{taskId} {
-      allow read: if isActiveUser();
-      allow create: if isAdmin() || isTeamLead();
-      allow update: if isAdmin() || isTeamLead() || isContributor();
-      allow delete: if isAdmin();
+    match /intakeSubmissions/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
-    match /projectPhases/{phaseId} {
-      allow read: if isActiveUser();
-      allow create, update: if isTeamLead();
-      allow delete: if isAdmin();
-    }
-
-    match /phaseTasks/{taskId} {
-      allow read: if isActiveUser();
-      allow create, update: if isContributor();
-      allow delete: if isAdmin();
-    }
-
-    match /comments/{commentId} {
-      allow read: if isActiveUser();
-      allow create: if isActiveUser();
-      allow update, delete: if isSuperAdmin() || request.auth.uid == resource.data.author;
-    }
-
-    match /activityLogs/{logId} {
-      allow read: if isActiveUser();
-      allow create: if isContributor();
+    // Legacy alias — prefer webhookOutbox
+    match /outbox/{id} {
+      allow read: if isAdmin() || canMutate();
+      allow create: if canMutate()
+        && request.resource.data.status == 'pending';
       allow update, delete: if false;
     }
 
-    match /timeLogs/{logId} {
-      allow read: if isActiveUser();
-      allow create: if isActiveUser() && (
-        request.auth.uid == request.resource.data.userId || isAdmin()
-      );
-      allow update, delete: if isAdmin() || request.auth.uid == resource.data.userId;
+    // Clients enqueue pending events; CF alone updates delivery state
+    match /webhookOutbox/{id} {
+      allow read: if isAdmin() || canMutate();
+      allow create: if canMutate()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasAll(['destination', 'status', 'eventId']);
+      allow update, delete: if false;
     }
 
-    match /settings/{docId} {
-      allow read: if isActiveUser();
+    match /callbackInbox/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /routingRules/{id} {
+      allow read: if canReadApp();
       allow write: if isAdmin();
+    }
+
+    match /counters/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // --- legacy intake (read/update during migration) ---
+    match /tasks/{taskId} {
+      allow read: if canReadApp();
+      allow create: if canMutate();
+      allow update: if canMutate();
+      allow delete: if isAdmin();
+      match /activity/{eventId} {
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update, delete: if false;
+      }
+      match /auditEvents/{eventId} {
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update, delete: if false;
+      }
+      match /communications/{communicationId} {
+        allow read: if canReadApp();
+        allow create: if canMutate();
+        allow update: if isAdmin();
+        allow delete: if false;
+      }
+      match /comments/{commentId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.authorEmail == emailKey()
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 4000;
+        allow update, delete: if false;
+      }
+      match /timeLogs/{logId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.userEmail == emailKey()
+          && request.resource.data.hours is number
+          && request.resource.data.hours > 0
+          && request.resource.data.hours <= 24;
+        allow update, delete: if false;
+      }
+      match /attachments/{attachmentId} {
+        allow read: if canReadApp();
+        allow create: if canMutate()
+          && request.resource.data.uploadedBy == emailKey()
+          && request.resource.data.fileName is string
+          && request.resource.data.url is string;
+        allow delete: if canMutate();
+        allow update: if false;
+      }
+    }
+
+    match /requests_legacy/{id} {
+      allow read: if canReadApp();
+      allow write: if canMutate();
+    }
+
+    match /webhooks/{id} {
+      allow read: if isAdmin();
+      allow create: if canMutate();
+      allow update, delete: if false;
     }
 
     match /org/{docId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    match /webhooks/{docId} {
-      allow read: if isAdmin();
-      allow create: if isActiveUser();
-      allow update, delete: if isAdmin();
+    match /appMetrics/{docId} {
+      allow read: if canReadApp();
+      allow write: if canMutate();
     }
 
+    // Client counters live here: metrics/app and metrics/user_{email}
     match /metrics/{docId} {
-      allow read: if isActiveUser();
-      allow write: if isContributor();
+      allow read: if canReadApp();
+      allow write: if canMutate();
     }
 
-    match /userAuditLogs/{logId} {
-      allow read: if isAdmin();
-      allow create: if isAdmin();
-      allow update, delete: if false;
+    match /userMetrics/{userId} {
+      allow read: if canReadApp();
+      allow write: if canMutate();
+    }
+
+    // Discarded PM collections: read-only archive; no new writes from clients
+    match /projects/{projectId} {
+      allow read: if canReadApp();
+      allow write: if false;
+      match /history/{historyId} {
+        allow read: if canReadApp();
+        allow write: if false;
+      }
+    }
+
+    match /projectPhases/{phaseId} {
+      allow read: if canReadApp();
+      allow write: if false;
+    }
+
+    match /phaseTasks/{taskId} {
+      allow read: if canReadApp();
+      allow write: if false;
+    }
+
+    match /projectTasks/{taskId} {
+      allow read: if canReadApp();
+      allow write: if false;
     }
   }
 }

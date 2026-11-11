@@ -1,24 +1,30 @@
-/** RBAC — README uses snake_case roles */
+/** RBAC — Automation Request Tracker v2: admin | member | viewer */
 
 export const ROLES = {
-  SUPER_ADMIN: 'super_admin',
   ADMIN: 'admin',
-  TEAM_LEAD: 'team_lead',
-  CONTRIBUTOR: 'contributor',
+  MEMBER: 'member',
   VIEWER: 'viewer',
+  // Legacy aliases kept only for migration reads — prefer ROLES.ADMIN/MEMBER/VIEWER
+  SUPER_ADMIN: 'admin',
+  TEAM_LEAD: 'member',
+  CONTRIBUTOR: 'member',
 };
 
-/** Map every known legacy / hyphenated role → canonical */
+/** Map every known legacy role → canonical v2 role */
 export const LEGACY_ROLE_MAP = {
-  super_admin: ROLES.SUPER_ADMIN,
-  'super-admin': ROLES.SUPER_ADMIN,
   admin: ROLES.ADMIN,
   Admin: ROLES.ADMIN,
-  team_lead: ROLES.TEAM_LEAD,
-  'team-lead': ROLES.TEAM_LEAD,
-  contributor: ROLES.CONTRIBUTOR,
-  'team-member': ROLES.CONTRIBUTOR,
+  administrator: ROLES.ADMIN,
+  super_admin: ROLES.ADMIN,
+  'super-admin': ROLES.ADMIN,
+  member: ROLES.MEMBER,
+  Member: ROLES.MEMBER,
+  team_lead: ROLES.MEMBER,
+  'team-lead': ROLES.MEMBER,
+  contributor: ROLES.MEMBER,
+  'team-member': ROLES.MEMBER,
   viewer: ROLES.VIEWER,
+  Viewer: ROLES.VIEWER,
   guest: ROLES.VIEWER,
 };
 
@@ -28,54 +34,64 @@ export function normalizeRole(role) {
 }
 
 export const ROLE_LABELS = {
-  [ROLES.SUPER_ADMIN]: 'Super admin',
-  [ROLES.ADMIN]: 'Admin',
-  [ROLES.TEAM_LEAD]: 'Team lead',
-  [ROLES.CONTRIBUTOR]: 'Contributor',
+  [ROLES.ADMIN]: 'Administrator',
+  [ROLES.MEMBER]: 'Member',
   [ROLES.VIEWER]: 'Viewer',
 };
 
-export const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({
-  value,
-  label,
-}));
+export const ROLE_OPTIONS = [
+  { value: ROLES.ADMIN, label: ROLE_LABELS[ROLES.ADMIN] },
+  { value: ROLES.MEMBER, label: ROLE_LABELS[ROLES.MEMBER] },
+  { value: ROLES.VIEWER, label: ROLE_LABELS[ROLES.VIEWER] },
+];
 
 export const ROLE_HIERARCHY = {
-  [ROLES.SUPER_ADMIN]: 5,
-  [ROLES.ADMIN]: 4,
-  [ROLES.TEAM_LEAD]: 3,
-  [ROLES.CONTRIBUTOR]: 2,
+  [ROLES.ADMIN]: 3,
+  [ROLES.MEMBER]: 2,
   [ROLES.VIEWER]: 1,
 };
 
 export function hasMinRole(role, minRole) {
-  return (ROLE_HIERARCHY[normalizeRole(role)] || 0) >= (ROLE_HIERARCHY[minRole] || 0);
+  return (ROLE_HIERARCHY[normalizeRole(role)] || 0) >= (ROLE_HIERARCHY[normalizeRole(minRole)] || 0);
+}
+
+export function isAdmin(role) {
+  return normalizeRole(role) === ROLES.ADMIN;
+}
+
+export function isMember(role) {
+  return hasMinRole(role, ROLES.MEMBER);
 }
 
 export function canCreateTask(role) {
-  return hasMinRole(role, ROLES.CONTRIBUTOR);
+  return isMember(role);
 }
 
-export function canConvertToProject(role) {
-  return hasMinRole(role, ROLES.ADMIN);
+/** v2: no convert-to-project PM module */
+export function canConvertToProject() {
+  return false;
 }
 
 export function canAssignTasks(role) {
-  return hasMinRole(role, ROLES.TEAM_LEAD);
+  return isMember(role);
 }
 
 export function canManageUsers(role) {
-  return hasMinRole(role, ROLES.ADMIN);
+  return isAdmin(role);
 }
 
 export function canChangeRoles(role) {
-  return normalizeRole(role) === ROLES.SUPER_ADMIN;
+  return isAdmin(role);
 }
 
 export function canViewReports(role) {
-  return hasMinRole(role, ROLES.ADMIN);
+  return isMember(role);
 }
 
 export function canConfigureSystem(role) {
-  return hasMinRole(role, ROLES.ADMIN);
+  return isAdmin(role);
+}
+
+export function canMutateRequests(role) {
+  return isMember(role);
 }

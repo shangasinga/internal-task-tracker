@@ -10,14 +10,13 @@ import {
   Bars3Icon,
   XMarkIcon,
   ArrowLeftOnRectangleIcon,
-  ChartBarSquareIcon,
-  Squares2X2Icon,
-  ListBulletIcon,
-  BellIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../hooks/AuthContext';
+import NotificationBell from '../components/shared/NotificationBell';
 import { usePermissions } from '../hooks/usePermissions';
+import { ROLES } from '../constants/roles';
 
+/** v2 shell navigation (README §14.2) — PM/Kanban routes removed */
 const NAV_GROUPS_BASE = [
   {
     label: 'Overview',
@@ -29,22 +28,14 @@ const NAV_GROUPS_BASE = [
   {
     label: 'Work',
     items: [
-      { name: 'Tasks', href: '/tasks', icon: ClipboardDocumentListIcon },
+      { name: 'Requests', href: '/tasks', icon: ClipboardDocumentListIcon },
       { name: 'Projects', href: '/projects', icon: FolderIcon },
-      { name: 'Project tasks', href: '/project-tasks', icon: ListBulletIcon },
-      { name: 'Phases', href: '/phases', icon: Squares2X2Icon },
-    ],
-  },
-  {
-    label: 'Insights',
-    items: [
-      { name: 'Team', href: '/team-performance', icon: ChartBarSquareIcon, requiresReports: true },
     ],
   },
   {
     label: 'System',
     items: [
-      { name: 'Settings', href: '/settings', icon: Cog6ToothIcon },
+      { name: 'Administration', href: '/settings', icon: Cog6ToothIcon, requiresAdmin: true },
     ],
   },
 ];
@@ -54,17 +45,18 @@ const MOBILE_PRIMARY = ['/dashboard', '/tasks', '/projects', '/my-work', '/setti
 const MainLayout = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [notifOpen, setNotifOpen] = useState(false);
   const searchInputRef = useRef(null);
-  const notifRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, logout } = useAuth();
-  const { roleLabel, canViewReports, loading: permLoading } = usePermissions();
+  const { role, roleLabel, loading: permLoading } = usePermissions();
 
   const navGroups = NAV_GROUPS_BASE.map((g) => ({
     ...g,
-    items: g.items.filter((item) => !item.requiresReports || canViewReports),
+    items: g.items.filter((item) => {
+      if (item.requiresAdmin) return role === ROLES.ADMIN;
+      return true;
+    }),
   })).filter((g) => g.items.length > 0);
 
   const handleLogout = async () => {
@@ -87,7 +79,6 @@ const MainLayout = () => {
 
   useEffect(() => {
     setMobileMenuOpen(false);
-    setNotifOpen(false);
   }, [location.pathname, location.search]);
 
   useEffect(() => {
@@ -99,14 +90,6 @@ const MainLayout = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  useEffect(() => {
-    const onClick = (e) => {
-      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
-    };
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
   }, []);
 
   const NavLink = ({ item, onClick }) => {
@@ -128,10 +111,10 @@ const MainLayout = () => {
   const SidebarBody = ({ onNavClick }) => (
     <>
       <div className="app-sidebar-brand">
-        <img src="/project-icon.png" alt="" className="w-9 h-9 rounded-xl shadow-lg shadow-amber-500/20" />
+        <span className="app-mark h-9 w-9 text-base" aria-hidden="true">B</span>
         <div className="min-w-0">
           <p className="text-sm font-bold text-white tracking-tight truncate">BMS Tracker</p>
-          <p className="text-[10px] text-amber-400/90 font-medium tracking-wide">SunKing · Tech Ops</p>
+          <p className="text-[10px] text-amber-400/90 font-medium tracking-wide">SunKing Business systems</p>
         </div>
       </div>
       <nav className="flex-1 px-2.5 py-3 overflow-y-auto">
@@ -239,24 +222,7 @@ const MainLayout = () => {
             </form>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                className="relative p-2.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                aria-label="Notifications"
-                onClick={() => setNotifOpen((v) => !v)}
-              >
-                <BellIcon className="h-5 w-5" />
-              </button>
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white shadow-xl z-50 p-4">
-                  <p className="text-sm font-semibold text-slate-900">Notifications</p>
-                  <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                    In-app alerts are coming soon. Outbound email still runs through Zapier when configured.
-                  </p>
-                </div>
-              )}
-            </div>
+            <NotificationBell email={currentUser?.email} />
             <div className="hidden md:flex flex-col items-end mr-1">
               <p className="text-sm font-semibold text-slate-800 leading-tight">
                 {currentUser?.displayName?.split(' ')[0] || 'User'}

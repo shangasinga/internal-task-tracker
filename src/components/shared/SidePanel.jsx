@@ -28,7 +28,7 @@ export default function SidePanel({
               )}
               <div className="min-w-0">
                 {context && <p className="modal-context">{context}</p>}
-                {title && <h2 className="modal-title truncate">{title}</h2>}
+                {title && <h2 className="modal-title break-words">{title}</h2>}
                 {subtitle && <p className="modal-subtitle">{subtitle}</p>}
               </div>
             </div>

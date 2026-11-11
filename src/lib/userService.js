@@ -116,17 +116,30 @@ export async function revokeInvite(email, performedBy) {
   });
 }
 
-export async function updateUserRole({ userId, role, performedBy, canAssignSuperAdmin }) {
+export async function updateUserRole({ userId, role, performedBy }) {
   const normalized = normalizeRole(role);
-  if (normalized === ROLES.SUPER_ADMIN && !canAssignSuperAdmin) {
-    throw new Error('Only super admins can assign the super admin role.');
-  }
 
   const userRef = doc(db, USERS, userId);
   const snap = await getDoc(userRef);
   if (!snap.exists()) throw new Error('User not found');
 
   const prev = snap.data();
+  const prevRole = normalizeRole(prev.role);
+
+  if (prevRole === ROLES.ADMIN && normalized !== ROLES.ADMIN) {
+    const all = await fetchAllUsers();
+    const activeAdmins = all.filter(
+      (u) =>
+        normalizeRole(u.role) === ROLES.ADMIN &&
+        u.isActive !== false &&
+        u.status !== 'disabled' &&
+        u.id !== userId
+    );
+    if (activeAdmins.length === 0) {
+      throw new Error('Cannot demote the final active Administrator.');
+    }
+  }
+
   const batch = writeBatch(db);
   batch.update(userRef, {
     role: normalized,
@@ -150,13 +163,23 @@ export async function setUserActiveStatus({ userId, isActive, performedBy, reaso
   if (!snap.exists()) throw new Error('User not found');
 
   const prev = snap.data();
-  if (prev.role === ROLES.SUPER_ADMIN && !isActive) {
-    throw new Error('Cannot deactivate a super admin. Change their role first.');
+  if (normalizeRole(prev.role) === ROLES.ADMIN && !isActive) {
+    const all = await fetchAllUsers();
+    const otherActiveAdmins = all.filter(
+      (u) =>
+        normalizeRole(u.role) === ROLES.ADMIN &&
+        u.isActive !== false &&
+        u.status !== 'disabled' &&
+        u.id !== userId
+    );
+    if (otherActiveAdmins.length === 0) {
+      throw new Error('Cannot disable the final active Administrator.');
+    }
   }
 
   const updates = {
     isActive,
-    status: isActive ? 'active' : 'deactivated',
+    status: isActive ? 'active' : 'disabled',
     updatedAt: serverTimestamp(),
     updatedBy: performedBy,
   };
@@ -208,10 +231,7 @@ export function getUserStats(users = [], invites = []) {
   const active = users.filter((u) => u.isActive !== false);
   const deactivated = users.filter((u) => u.isActive === false);
   const pending = invites.filter((i) => i.status === 'pending' || !i.status);
-  const admins = active.filter((u) => {
-    const r = normalizeRole(u.role);
-    return r === ROLES.SUPER_ADMIN || r === ROLES.ADMIN;
-  });
+  const admins = active.filter((u) => normalizeRole(u.role) === ROLES.ADMIN);
 
   return {
     total: users.length,
@@ -222,11 +242,16 @@ export function getUserStats(users = [], invites = []) {
   };
 }
 
-export async function checkUserAccess(userId) {
-  const snap = await getDoc(doc(db, USERS, userId));
-  if (!snap.exists()) return { allowed: false, reason: 'no_profile' };
+export async function checkUserAccess(userId, email) {
+  const emailKey = normalizeEmail(email);
+  let snap = emailKey ? await getDoc(doc(db, USERS, emailKey)) : null;
+  if (!snap?.exists() && userId) {
+    snap = await getDoc(doc(db, USERS, userId));
+  }
+  if (!snap?.exists()) return { allowed: false, reason: 'no_profile' };
   const data = snap.data();
-  if (data.isActive === false || data.status === 'deactivated') {
+  const status = String(data.status || '').toLowerCase();
+  if (data.isActive === false || status === 'deactivated' || status === 'disabled') {
     return { allowed: false, reason: 'deactivated', profile: data };
   }
   return { allowed: true, profile: data };

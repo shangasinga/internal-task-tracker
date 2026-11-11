@@ -9,12 +9,7 @@ import {
   getRequestPriority,
   getIntakeDocRef,
 } from "../../../../utils/requestUtils";
-import {
-  bumpAppMetrics,
-  requestStatusDeltas,
-  priorityDeltas,
-  bumpUserMetrics,
-} from "../../../../lib/firestore/metrics";
+import { bumpUserMetrics } from "../../../../lib/firestore/metrics";
 import { normalizeTaskStatus } from "../../../../constants/taskConstants";
 import { PRIORITIES } from "../../../../constants/catalog";
 import ModalShell from "../../../../components/shared/ModalShell";
@@ -68,21 +63,16 @@ function UpdateRequestStatus({ onClose, row, onSuccess }) {
   
   const sendDataToZapier = async (data) => {
     try {
-      const payload = JSON.stringify(data);
-      const options = {
-        method: "POST",
-        body: payload,
-      };
-
-      const response = await fetch(
-        import.meta.env.VITE_SELF_CLOSUREDATE_HOOKS,
-        options
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const responseData = await response.json();
-      return { success: true, data: responseData };
+      const { notifyStatusZapier } = await import("../../../../lib/zapier");
+      await notifyStatusZapier({
+        row,
+        status: data.request_status || data.status,
+        priority: data.request_priority || data.priority,
+        estimatedClosureDays: data.estimated_closure_days,
+        estimatedClosureDate: data.estimated_closure_date,
+        currentUserEmail: currentUser?.email,
+      });
+      return { success: true };
     } catch (error) {
       console.error("Error sending data to Zapier", error);
       return {
@@ -164,12 +154,6 @@ function UpdateRequestStatus({ onClose, row, onSuccess }) {
         user: currentUser?.email || '',
         timestamp: serverTimestamp(),
       });
-
-      const metricDeltas = {
-        ...requestStatusDeltas(prevStatus, newStatus),
-        ...priorityDeltas(prevPriority, newPriority),
-      };
-      bumpAppMetrics(batch, metricDeltas);
 
       if (row.assigned_to) {
         if (newStatus === 'done' && prevStatus !== 'done' && prevStatus !== 'Done') {

@@ -115,6 +115,32 @@ const INQUIRY_TEMPLATES = {
   },
 };
 
+function requestorEmail(row) {
+  return row?.requestor || row?.requestedBy || row?.requesterEmail || '';
+}
+
+function asDisplayDate(value) {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value?.toDate === 'function') {
+    try {
+      return value.toDate().toISOString().slice(0, 10);
+    } catch {
+      return '';
+    }
+  }
+  return String(value);
+}
+
+function asSystems(row) {
+  if (row?.systems_involved) return String(row.systems_involved);
+  if (Array.isArray(row?.systemsInvolved)) return row.systemsInvolved.filter(Boolean).join(', ');
+  if (Array.isArray(row?.systems)) return row.systems.filter(Boolean).join(', ');
+  return '';
+}
+
 function requestorName(requestor) {
   if (!requestor) return 'Requestor';
   const local = String(requestor).split('@')[0];
@@ -247,12 +273,18 @@ export function buildInquiryEmailPlain({
   systems,
   description,
   submittedDate,
+  actionRequired,
 }) {
   const divider = '─'.repeat(40);
   return [
     subject,
     rowId ? `Reference: ${rowId}` : '',
     '',
+    actionRequired ? 'ACTION REQUIRED' : '',
+    actionRequired
+      ? 'Please respond to this email so we can continue processing your request.'
+      : '',
+    actionRequired ? '' : '',
     greeting || '',
     '',
     formatMessageBodyToPlain(message),
@@ -274,14 +306,14 @@ export function buildInquiryEmailPlain({
 /** Full Zapier payload with HTML + plain variants. */
 export function buildInquiryZapierPayload(formData, row, currentUser) {
   const sentBy = currentUser?.email || formData.sentBy || '';
-  const requestor = row.requestor || row.requestedBy || '';
+  const requestor = requestorEmail(row);
   const description = row.improvement_description || row.description || row.title || '';
-  const systems =
-    row.systems_involved ||
-    (Array.isArray(row.systemsInvolved) ? row.systemsInvolved.join(', ') : '') ||
-    '';
-  const submittedDate = row.timestamp || row.created_at || row.createdAt || '';
-  const rowId = row.row_id || row.id || '';
+  const systems = asSystems(row);
+  const submittedDate = asDisplayDate(
+    row.timestamp || row.created_at || row.createdAt || row.submittedAt
+  );
+  const rowId = row.row_id || row.ticketNumber || row.id || '';
+  const cc = String(formData.inquiryReceivers || '').trim();
 
   const emailFields = {
     subject: formData.inquirySubject,
@@ -305,7 +337,8 @@ export function buildInquiryZapierPayload(formData, row, currentUser) {
     inquiryGreeting: formData.inquiryGreeting || '',
     inquiryMessage: formData.inquiryMessage || '',
     inquiryClosing: formData.inquiryClosing || '',
-    inquiryReceivers: formData.inquiryReceivers || requestor || '',
+    inquiryReceivers: cc,
+    cc,
     actionRequired: formData.actionRequired !== false ? 'true' : 'false',
     inquirySentDate: formData.inquirySentDate || new Date().toISOString(),
     sentBy,
@@ -316,7 +349,7 @@ export function buildInquiryZapierPayload(formData, row, currentUser) {
     description,
     systems_involved: systems,
     requestor,
-    to: formData.inquiryReceivers || requestor || '',
+    to: requestor,
     timestamp: typeof submittedDate === 'string'
       ? submittedDate
       : submittedDate?.toISOString?.() || '',
