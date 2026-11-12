@@ -23,33 +23,48 @@ function normalizeProfile(id, data) {
  */
 export function useUserProfile(userId, userEmail) {
   const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(!!userId);
   const [error, setError] = useState(null);
+  // Loading lasts until a result exists for this exact uid, so the render
+  // right after a reload restores the user cannot be read as "no profile".
+  const [loadedFor, setLoadedFor] = useState(null);
+  const loading = Boolean(userId) && loadedFor !== userId;
 
   useEffect(() => {
     if (!userId) {
       setProfile(null);
-      setLoading(false);
       setError(null);
+      setLoadedFor(null);
       return undefined;
     }
 
-    let settled = false;
+    let cancelled = false;
+    let published = false;
     let unsubEmail = null;
     let unsubUid = null;
-    setLoading(true);
+    // undefined = waiting for the first snapshot, null = no document.
+    let emailProfile;
+    let uidProfile;
+    let uidError = null;
+    let timeoutId = null;
     setError(null);
 
-    const finish = (nextProfile, nextError = null) => {
-      if (settled) return;
-      settled = true;
+    const publish = (nextProfile, nextError = null) => {
+      if (cancelled) return;
+      published = true;
+      clearTimeout(timeoutId);
       setProfile(nextProfile);
       setError(nextError);
-      setLoading(false);
+      setLoadedFor(userId);
     };
 
-    const timeoutId = setTimeout(() => {
-      finish(null, new Error('FIRESTORE_TIMEOUT'));
+    const resolve = () => {
+      if (emailProfile) return publish(emailProfile);
+      if (uidProfile === undefined) return undefined;
+      return publish(uidProfile, uidProfile ? null : uidError);
+    };
+
+    timeoutId = setTimeout(() => {
+      if (!published) publish(null, new Error('FIRESTORE_TIMEOUT'));
     }, PROFILE_LOAD_TIMEOUT_MS);
 
     const emailKey = String(userEmail || '')
@@ -57,20 +72,19 @@ export function useUserProfile(userId, userEmail) {
       .trim();
 
     const attachUidFallback = () => {
+      if (unsubUid) return;
       unsubUid = onSnapshot(
         doc(db, 'users', userId),
         (snap) => {
-          clearTimeout(timeoutId);
-          if (snap.exists()) {
-            finish(normalizeProfile(snap.id, snap.data()));
-          } else {
-            finish(null);
-          }
+          uidError = null;
+          uidProfile = snap.exists() ? normalizeProfile(snap.id, snap.data()) : null;
+          resolve();
         },
         (err) => {
-          clearTimeout(timeoutId);
           console.error('useUserProfile error:', err);
-          finish(null, err);
+          uidError = err;
+          uidProfile = null;
+          resolve();
         }
       );
     };
@@ -79,15 +93,18 @@ export function useUserProfile(userId, userEmail) {
       unsubEmail = onSnapshot(
         doc(db, 'users', emailKey),
         (snap) => {
-          if (snap.exists()) {
-            clearTimeout(timeoutId);
-            finish(normalizeProfile(snap.id, snap.data()));
+          emailProfile = snap.exists() ? normalizeProfile(snap.id, snap.data()) : null;
+          if (emailProfile) {
+            resolve();
             return;
           }
-          if (!unsubUid) attachUidFallback();
+          attachUidFallback();
+          resolve();
         },
         () => {
-          if (!unsubUid) attachUidFallback();
+          emailProfile = null;
+          attachUidFallback();
+          resolve();
         }
       );
     } else {
@@ -95,7 +112,7 @@ export function useUserProfile(userId, userEmail) {
     }
 
     return () => {
-      settled = true;
+      cancelled = true;
       clearTimeout(timeoutId);
       if (unsubEmail) unsubEmail();
       if (unsubUid) unsubUid();

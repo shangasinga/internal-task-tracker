@@ -20,6 +20,7 @@ import {
   ClipboardDocumentListIcon,
 } from '@heroicons/react/24/outline'
 import { normalizeRole, ROLES } from '../../../constants/roles'
+import { useAuth } from '../../../hooks/AuthContext'
 
 function withTimeout(promise, ms, code = 'FIRESTORE_TIMEOUT') {
   return Promise.race([
@@ -38,6 +39,14 @@ function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const navigate = useNavigate()
+  const { currentUser, userProfile, isActive } = useAuth()
+
+  useEffect(() => {
+    if (isLoading || isSuccess) return
+    if (currentUser && userProfile && isActive !== false) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [currentUser, userProfile, isActive, isLoading, isSuccess, navigate])
 
   const isValidEmail = (value) => {
     const normalized = (value || '').toLowerCase().trim()

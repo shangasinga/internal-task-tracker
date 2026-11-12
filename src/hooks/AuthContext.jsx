@@ -86,6 +86,13 @@ function AuthProvider({ children }) {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        try {
+          clearLastActivity();
+        } catch {
+          /* storage may be unavailable */
+        }
+      }
       setCurrentUser(user);
       setAuthLoading(false);
     });
