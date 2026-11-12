@@ -1,6 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 
 const REQUEST = {
   ticketNumber: 'REQ-2026-000001',
@@ -85,6 +97,28 @@ describe('Firestore security rules', () => {
   function dbFor(uid, email) {
     return testEnv.authenticatedContext(uid, { email }).firestore();
   }
+
+  it('lets an administrator load everything on People & access', async () => {
+    const db = dbFor('admin-uid', 'admin@example.com');
+    await assertSucceeds(getDocs(collection(db, 'users')));
+    await assertSucceeds(getDocs(collection(db, 'preEnrolledUsers')));
+    await assertSucceeds(
+      getDocs(query(collection(db, 'userAuditLogs'), orderBy('timestamp', 'desc'), limit(40)))
+    );
+  });
+
+  it('keeps the user audit log append-only and admin-only', async () => {
+    const admin = dbFor('admin-uid', 'admin@example.com');
+    const entry = { action: 'role_changed', performedBy: 'admin@example.com', timestamp: new Date() };
+    await assertSucceeds(setDoc(doc(admin, 'userAuditLogs/a1'), entry));
+    await assertFails(setDoc(doc(admin, 'userAuditLogs/a2'), { ...entry, performedBy: 'someone@example.com' }));
+    await assertFails(updateDoc(doc(admin, 'userAuditLogs/a1'), { action: 'edited' }));
+    await assertFails(deleteDoc(doc(admin, 'userAuditLogs/a1')));
+
+    const member = dbFor('member-uid', 'member@example.com');
+    await assertFails(getDocs(collection(member, 'userAuditLogs')));
+    await assertFails(setDoc(doc(member, 'userAuditLogs/m1'), { ...entry, performedBy: 'member@example.com' }));
+  });
 
   it('rejects an unauthenticated request read', async () => {
     const db = testEnv.unauthenticatedContext().firestore();

@@ -74,21 +74,24 @@ export default function UserManagement() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [u, i, a] = await Promise.all([
-        fetchAllUsers(),
-        fetchPendingInvites(),
-        fetchUserAuditLogs(40),
-      ]);
-      setUsers(u);
-      setInvites(i);
-      setAudit(a);
-    } catch (err) {
-      console.error(err);
-      setError('Failed to load user data.');
-    } finally {
-      setLoading(false);
+    const [u, i, a] = await Promise.allSettled([
+      fetchAllUsers(),
+      fetchPendingInvites(),
+      fetchUserAuditLogs(40),
+    ]);
+    if (u.status === 'fulfilled') setUsers(u.value);
+    if (i.status === 'fulfilled') setInvites(i.value);
+    if (a.status === 'fulfilled') setAudit(a.value);
+    const failed = [
+      u.status === 'rejected' && 'members',
+      i.status === 'rejected' && 'pending invites',
+      a.status === 'rejected' && 'audit log',
+    ].filter(Boolean);
+    if (failed.length) {
+      [u, i, a].forEach((r) => r.status === 'rejected' && console.error(r.reason));
+      setError(`Could not load ${failed.join(', ')}. Refresh to try again.`);
     }
+    setLoading(false);
   }, []);
 
   useEffect(() => {

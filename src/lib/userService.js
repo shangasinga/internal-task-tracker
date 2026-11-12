@@ -30,7 +30,7 @@ async function logUserAudit({ action, targetUserId, targetEmail, performedBy, de
       action,
       targetUserId: targetUserId || null,
       targetEmail: targetEmail || null,
-      performedBy,
+      performedBy: normalizeEmail(performedBy),
       details,
       timestamp: serverTimestamp(),
     });
