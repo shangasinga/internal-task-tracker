@@ -33,3 +33,23 @@ export async function addRequestCategory(name, actorEmail) {
   );
   return next;
 }
+
+/**
+ * Removes a retired category from the picker. Requests already tagged keep
+ * their tag and name, so past counts stay readable.
+ */
+export async function removeRequestCategory(tag, actorEmail) {
+  const items = await fetchRequestCategories();
+  const next = items.filter((item) => item.tag !== tag);
+  if (next.length === items.length) return items;
+  await setDoc(
+    CATEGORIES_DOC,
+    {
+      items: next,
+      updatedBy: actorEmail || '',
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return next;
+}

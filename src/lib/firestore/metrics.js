@@ -186,39 +186,17 @@ export function bumpUserMetrics(batch, email, deltas) {
   batch.set(ref, updates, { merge: true });
 }
 
-export async function reconcileAppMetricsFromCollections() {
-  const { collection, getDocs } = await import('firebase/firestore');
-  const [projectsSnap, requestsSnap, usersSnap, preSnap] = await Promise.all([
-    getDocs(collection(db, 'projects')),
-    getDocs(collection(db, 'requests')),
-    getDocs(collection(db, 'users')),
-    getDocs(collection(db, 'preEnrolledUsers')),
-  ]);
+const RECOMPUTE_URL = 'https://us-central1-bms-task-mgt.cloudfunctions.net/recomputeMetricsNow';
 
-  const metrics = structuredClone(DEFAULT_APP_METRICS);
-
-  projectsSnap.docs.forEach((d) => {
-    const s = normalizeProjectStatus(d.data().projectStatus);
-    metrics.projects.total += 1;
-    metrics.projects[s] = (metrics.projects[s] || 0) + 1;
+/** Runs the server recount used by the nightly job. Administrators only. */
+export async function recomputeMetricsNow(idToken) {
+  const res = await fetch(RECOMPUTE_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${idToken}` },
   });
-
-  requestsSnap.docs.forEach((d) => {
-    const data = d.data();
-    const status = normalizeRequestStatus(data.status || data.request_status);
-    const priority = normalizePriority(data.priority || data.request_priority);
-    metrics.requests.total += 1;
-    metrics.requests[status] = (metrics.requests[status] || 0) + 1;
-    metrics.requests.byPriority[priority] =
-      (metrics.requests.byPriority[priority] || 0) + 1;
-  });
-
-  metrics.users.active = usersSnap.size;
-  metrics.users.preEnrolled = preSnap.size;
-
-  await setDoc(getAppMetricsRef(), {
-    ...metrics,
-    updatedAt: serverTimestamp(),
-  });
-  return metrics;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.ok) {
+    throw new Error(res.status === 403 ? 'Only administrators can recount metrics.' : 'Recount failed. Try again shortly.');
+  }
+  return body;
 }

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { logger } from 'firebase-functions';
 import type { Request } from 'firebase-functions/v2/https';
 import { getAuth, getDb } from './shared/admin';
+import { APP_ORIGINS } from './shared/cors';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -107,6 +108,7 @@ export const cloudinarySign = onRequest(
   {
     region: 'us-central1',
     invoker: 'public',
+    cors: APP_ORIGINS,
     timeoutSeconds: 30,
   },
   async (req, res) => {
@@ -154,6 +156,7 @@ export const cloudinaryDelete = onRequest(
   {
     region: 'us-central1',
     invoker: 'public',
+    cors: APP_ORIGINS,
     timeoutSeconds: 30,
   },
   async (req, res) => {

@@ -626,6 +626,9 @@ export default function TaskSidePanel({
                 {categories.filter((item) => item?.tag && item.tag !== 'other').map((item) => (
                   <option key={item.tag} value={item.tag}>{displayText(item.name) || item.tag}</option>
                 ))}
+                {categoryTag && !selectedCategory && (
+                  <option value={categoryTag}>{`${displayText(row?.categoryName) || categoryTag} (retired)`}</option>
+                )}
               </select>
               <p className="text-xs text-slate-500 mb-2">
                 Optional. A request left as Other is still counted for administrators until a category is chosen.

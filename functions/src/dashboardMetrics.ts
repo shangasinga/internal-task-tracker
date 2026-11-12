@@ -5,8 +5,10 @@
  */
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
-import { getDb, admin } from './shared/admin';
+import { getAuth, getDb, admin } from './shared/admin';
+import { APP_ORIGINS } from './shared/cors';
 
 const METRIC_KEYS = ['scoping', 'wip', 'on_hold', 'deferred', 'solved', 'closed'] as const;
 type MetricKey = (typeof METRIC_KEYS)[number];
@@ -251,5 +253,50 @@ export const recomputeDashboardMetrics = onSchedule(
   async () => {
     await recountRequestMetrics();
     await recountCategoryMetrics();
+  }
+);
+
+async function assertActiveAdmin(authorization: string): Promise<string> {
+  const token = authorization.replace(/^Bearer\s+/i, '').trim();
+  if (!token) throw Object.assign(new Error('Missing ID token'), { status: 401 });
+  const decoded = await getAuth().verifyIdToken(token);
+  const email = String(decoded.email || '').trim().toLowerCase();
+  if (!email) throw Object.assign(new Error('Unauthorized'), { status: 401 });
+  const snap = await getDb().collection('users').doc(email).get();
+  const data = snap.data() || {};
+  const role = String(data.role || '').toLowerCase();
+  const status = String(data.status || '').toLowerCase();
+  const active = snap.exists && data.isActive !== false && status !== 'disabled' && status !== 'deactivated';
+  if (!active || (role !== 'admin' && role !== 'administrator')) {
+    throw Object.assign(new Error('Forbidden'), { status: 403 });
+  }
+  return email;
+}
+
+/** Same recount as the nightly job, run on demand from Settings by an administrator. */
+export const recomputeMetricsNow = onRequest(
+  {
+    region: 'us-central1',
+    invoker: 'public',
+    cors: APP_ORIGINS,
+    timeoutSeconds: 180,
+    memory: '256MiB',
+  },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).send('Method Not Allowed');
+      return;
+    }
+    try {
+      await assertActiveAdmin(req.get('authorization') || '');
+      const result = await recountRequestMetrics();
+      await recountCategoryMetrics();
+      res.status(200).json({ ok: true, ...result });
+    } catch (err) {
+      const status =
+        err && typeof err === 'object' && 'status' in err ? Number((err as { status: number }).status) : 500;
+      logger.warn('metrics_recount_rejected', { status });
+      res.status(status || 500).json({ ok: false, error: status >= 500 ? 'Recount failed' : 'Unauthorized' });
+    }
   }
 );

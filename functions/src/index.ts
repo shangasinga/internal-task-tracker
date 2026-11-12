@@ -102,4 +102,4 @@ export {
   processWeeklyDigest,
 } from './slaJobs';
 export { cloudinarySign, cloudinaryDelete } from './cloudinary';
-export { onRequestMetrics, recomputeDashboardMetrics } from './dashboardMetrics';
+export { onRequestMetrics, recomputeDashboardMetrics, recomputeMetricsNow } from './dashboardMetrics';

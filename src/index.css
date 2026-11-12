@@ -265,7 +265,7 @@ body {
 }
 
 .settings-nav-item-inactive {
-  @apply text-slate-600 hover:bg-slate-50;
+  @apply text-slate-600 border border-transparent hover:bg-slate-50;
 }
 
 /* ——— Modals (portaled to body — z-index above app-topbar z-30) ——— */
