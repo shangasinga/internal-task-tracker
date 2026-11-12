@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../hooks/AuthContext';
-import { fetchIntakeTasks } from '../../lib/taskService';
-import { assigneeEmail, getRequestStatus, getRequestPriority, getRequestDueDate } from '../../utils/requestUtils';
+import { getRequestStatus, getRequestPriority, getRequestDueDate } from '../../utils/requestUtils';
 import { isOverdue } from '../../utils/dateUtils';
 import { normalizeRequestStatus } from '../../constants/taskConstants';
 import SkeletonTable from '../../components/SkeletonTable';
@@ -12,6 +12,9 @@ import StatusBadge from '../../components/shared/StatusBadge';
 import { TableActionsMenu } from '../../components/shared/TableRowActions';
 import TaskSidePanel from '../requests/components/requestsListComponents/TaskSidePanel';
 import SectionErrorBoundary from '../../components/shared/SectionErrorBoundary';
+import { usePagedRequests } from '../../hooks/usePagedRequests';
+import { countAssigneeHealth } from '../../lib/firestore/requestList';
+import { displayText } from '../../utils/displayText';
 import { DocumentTextIcon, ExclamationTriangleIcon, PauseCircleIcon } from '@heroicons/react/24/outline';
 
 const ACTION_LABELS = {
@@ -23,49 +26,20 @@ const ACTION_LABELS = {
 
 function MyWork() {
   const { currentUser } = useAuth();
-  const [tasks, setTasks] = useState([]);
-  const [loadingTasks, setLoadingTasks] = useState(false);
+  const me = (currentUser?.email || '').toLowerCase();
   const [openRow, setOpenRow] = useState(null);
   const [selectedRow, setSelectedRow] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelSection, setPanelSection] = useState('overview');
-  const [refreshKey, setRefreshKey] = useState(0);
 
-  useEffect(() => {
-    if (!currentUser?.email) return;
-    const load = async () => {
-      setLoadingTasks(true);
-      try {
-        const all = await fetchIntakeTasks(500);
-        const me = currentUser.email.toLowerCase();
-        setTasks(
-          all.filter((r) => {
-            const assigned = assigneeEmail(r.assignedTo || r.assigned_to).toLowerCase();
-            const requestor = assigneeEmail(r.requestedBy || r.requestor || r.requesterEmail).toLowerCase();
-            return assigned.includes(me) || requestor.includes(me);
-          })
-        );
-      } catch (e) {
-        console.error(e);
-        setTasks([]);
-      } finally {
-        setLoadingTasks(false);
-      }
-    };
-    load();
-  }, [currentUser, refreshKey]);
-
-  const overdueCount = tasks.filter((t) => {
-    const s = normalizeRequestStatus(t.status);
-    if (s === 'solved' || s === 'on_hold' || s === 'deferred' || s === 'closed') return false;
-    const due = getRequestDueDate(t);
-    return due && isOverdue(due);
-  }).length;
-
-  const pausedCount = tasks.filter((t) => {
-    const s = normalizeRequestStatus(t.status);
-    return s === 'on_hold' || s === 'deferred';
-  }).length;
+  const filters = useMemo(() => ({ view: 'mine', me }), [me]);
+  const list = usePagedRequests(filters, { enabled: Boolean(me) });
+  const health = useQuery({
+    queryKey: ['requestCount', 'health', me],
+    queryFn: () => countAssigneeHealth(me),
+    enabled: Boolean(me),
+    staleTime: 60 * 1000,
+  });
 
   const openPanel = (row, section) => {
     setSelectedRow(row);
@@ -88,26 +62,27 @@ function MyWork() {
     openPanel(row, 'overview');
   };
 
+  const firstShown = list.rows.length ? list.page * list.pageSize + 1 : 0;
+  const lastShown = list.page * list.pageSize + list.rows.length;
+
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="My work"
-        subtitle="Requests assigned to you or raised by you — deadlines first."
-      />
+      <PageHeader title="My work" subtitle="Requests assigned to you, newest first." />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <MetricCard label="My requests" value={tasks.length} icon={DocumentTextIcon} accent="sun" loading={loadingTasks} />
-        <MetricCard label="Overdue" value={overdueCount} icon={ExclamationTriangleIcon} accent="red" loading={loadingTasks} />
-        <MetricCard label="Paused" value={pausedCount} icon={PauseCircleIcon} accent="amber" loading={loadingTasks} />
+        <MetricCard label="My requests" value={list.total ?? '—'} icon={DocumentTextIcon} accent="sun" loading={list.total == null} />
+        <MetricCard label="Overdue" value={health.data?.overdue ?? '—'} icon={ExclamationTriangleIcon} accent="red" loading={health.isLoading} />
+        <MetricCard label="Paused" value={health.data?.paused ?? '—'} icon={PauseCircleIcon} accent="amber" loading={health.isLoading} />
       </div>
 
       <div className="card overflow-hidden">
         <div className="table-toolbar">
           <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
         </div>
-        {loadingTasks ? (
+        {list.error && <p role="alert" className="alert-error m-4">Your requests could not be loaded. Refresh to try again.</p>}
+        {list.loading ? (
           <div className="p-6"><SkeletonTable rows={4} cols={5} /></div>
-        ) : tasks.length === 0 ? (
+        ) : list.rows.length === 0 ? (
           <EmptyState
             title="Nothing assigned"
             description="Requests assigned to you will appear here."
@@ -125,8 +100,8 @@ function MyWork() {
                 </tr>
               </thead>
               <tbody>
-                {tasks.slice(0, 25).map((row) => {
-                  const title = row.title || row.improvement_description || row.row_id || row.id;
+                {list.rows.map((row) => {
+                  const title = displayText(row.title || row.improvement_description || row.description) || row.ticketNumber || row.id;
                   const due = getRequestDueDate(row);
                   const s = normalizeRequestStatus(row.status);
                   const overdue =
@@ -144,7 +119,9 @@ function MyWork() {
                     >
                       <td>
                         <p className="font-semibold text-slate-900 truncate max-w-md">{title}</p>
-                        <p className="text-[11px] text-slate-400">{row.type || row.improvement_type || '—'}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {displayText(row.ticketNumber)}{displayText(row.type || row.improvement_type || row.requestType) ? ` · ${displayText(row.type || row.improvement_type || row.requestType)}` : ''}
+                        </p>
                       </td>
                       <td><StatusBadge status={getRequestStatus(row)} /></td>
                       <td><span className="badge-priority capitalize">{getRequestPriority(row)}</span></td>
@@ -168,6 +145,22 @@ function MyWork() {
             </table>
           </div>
         )}
+        <div className="table-pagination">
+          <p className="text-sm text-slate-500">
+            Showing {firstShown}–{lastShown}{list.total != null ? ` of ${list.total}` : ''}
+          </p>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={list.previous} disabled={!list.hasPrevious || list.fetching} className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40">
+              Previous
+            </button>
+            <span className="text-xs font-medium text-slate-600 tabular-nums">
+              Page {list.page + 1}{list.totalPages ? ` of ${list.totalPages}` : ''}
+            </span>
+            <button type="button" onClick={list.next} disabled={!list.hasNext || list.fetching} className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40">
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {panelOpen && selectedRow && (
@@ -175,7 +168,7 @@ function MyWork() {
           <TaskSidePanel
             row={selectedRow}
             onClose={() => setPanelOpen(false)}
-            onRefresh={() => setRefreshKey((k) => k + 1)}
+            onRefresh={list.refresh}
             initialSection={panelSection}
           />
         </SectionErrorBoundary>

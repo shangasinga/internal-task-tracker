@@ -9,6 +9,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { getAuth, getDb, admin } from './shared/admin';
 import { APP_ORIGINS } from './shared/cors';
+import { backfillRequestIndex } from './requestIndex';
 
 const METRIC_KEYS = ['scoping', 'wip', 'on_hold', 'deferred', 'solved', 'closed'] as const;
 type MetricKey = (typeof METRIC_KEYS)[number];
@@ -251,6 +252,7 @@ export const recomputeDashboardMetrics = onSchedule(
     memory: '256MiB',
   },
   async () => {
+    await backfillRequestIndex();
     await recountRequestMetrics();
     await recountCategoryMetrics();
   }
@@ -289,9 +291,10 @@ export const recomputeMetricsNow = onRequest(
     }
     try {
       await assertActiveAdmin(req.get('authorization') || '');
+      const indexed = await backfillRequestIndex();
       const result = await recountRequestMetrics();
       await recountCategoryMetrics();
-      res.status(200).json({ ok: true, ...result });
+      res.status(200).json({ ok: true, indexed, ...result });
     } catch (err) {
       const status =
         err && typeof err === 'object' && 'status' in err ? Number((err as { status: number }).status) : 500;

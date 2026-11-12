@@ -103,3 +103,4 @@ export {
 } from './slaJobs';
 export { cloudinarySign, cloudinaryDelete } from './cloudinary';
 export { onRequestMetrics, recomputeDashboardMetrics, recomputeMetricsNow } from './dashboardMetrics';
+export { onRequestIndex } from './requestIndex';

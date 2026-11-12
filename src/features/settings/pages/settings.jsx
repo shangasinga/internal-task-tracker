@@ -373,8 +373,10 @@ function Settings() {
               />
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-xl border border-slate-200 p-4">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">Recount dashboard and category totals</p>
-                  <p className="text-xs text-slate-500 mt-0.5">Runs the same server job as the nightly recount.</p>
+                  <p className="text-sm font-semibold text-slate-900">Recount totals and rebuild search</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Runs the nightly job now: dashboard and category totals, plus the list filters and search words on every request.
+                  </p>
                 </div>
                 <button
                   type="button"
