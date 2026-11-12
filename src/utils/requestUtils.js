@@ -191,6 +191,13 @@ export function canonicalRequestFields({ status, priority, ...rest } = {}) {
   return payload;
 }
 
+/** Assigned to a teammate other than `me`, in any status. */
+export function isHandledByOthers(request, me) {
+  const assigned = assigneeEmail(request?.assigned_to || request?.assignedTo || request?.assignment).toLowerCase();
+  const self = String(me || '').trim().toLowerCase();
+  return assigned !== '' && assigned !== 'unassigned' && assigned !== self;
+}
+
 export function statusMatchesFilter(request, filter) {
   if (!filter || filter === 'All') return true;
   const status = normalizeTaskStatus(request.status || request.request_status);

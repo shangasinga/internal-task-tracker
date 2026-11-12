@@ -353,8 +353,24 @@ export async function assignIntakeTask({
   categoryName,
 }) {
   const requestRef = getIntakeDocRef(db, row);
+  const nextAssignee = String(assignedTo || '').trim().toLowerCase();
+  let current = row;
+  try {
+    const snap = await getDoc(requestRef);
+    if (snap.exists()) current = snap.data();
+  } catch {
+    /* fall back to the row the panel already has */
+  }
+  const previousAssignee = String(
+    current?.assigned_to || current?.assignedTo || current?.assignment?.userEmail || ''
+  )
+    .trim()
+    .toLowerCase();
+  const reassignedFrom = previousAssignee && previousAssignee !== nextAssignee ? previousAssignee : '';
   const assigneeData = {
     assigned_to: assignedTo,
+    assignedTo: assignedTo,
+    previous_assignee: reassignedFrom || null,
     assigned_by: assignedBy || currentUserEmail,
     assignee_notes: notes,
     supported_by: supportedBy,
@@ -366,8 +382,9 @@ export async function assignIntakeTask({
   batch.set(requestRef, assigneeData, { merge: true });
   const activityRef = doc(collection(requestRef, 'activity'));
   batch.set(activityRef, {
-    type: 'assignment',
+    type: reassignedFrom ? 'reassignment' : 'assignment',
     assigned_to: assignedTo,
+    previous_assignee: reassignedFrom || null,
     assigned_by: assigneeData.assigned_by,
     notes: notes || '',
     user: currentUserEmail || '',
@@ -383,6 +400,16 @@ export async function assignIntakeTask({
     ticketNumber: row.ticketNumber || row.row_id || '',
     actorEmail: currentUserEmail,
   });
+  if (reassignedFrom) {
+    await notifyRecipient({
+      recipientEmail: reassignedFrom,
+      title: `Reassigned ${row.ticketNumber || row.row_id || 'a request'}`,
+      body: `This request is now with ${nextAssignee}.${notes ? ` Note: ${notes}` : ''}`,
+      requestId: row.id,
+      ticketNumber: row.ticketNumber || row.row_id || '',
+      actorEmail: currentUserEmail,
+    });
+  }
 
   // Fire legacy assignment Catch Hook with a flat, Zapier-safe payload
   try {
@@ -392,6 +419,7 @@ export async function assignIntakeTask({
       assignedBy: assigneeData.assigned_by,
       notes,
       supportedBy,
+      previousAssignee: reassignedFrom,
     });
   } catch (err) {
     console.warn('Assignment Zapier notify failed:', err.message);

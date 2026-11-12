@@ -6,6 +6,7 @@ import { displayText } from '../../utils/displayText';
 const TYPE_LABELS = {
   created: 'Received',
   assignment: 'Assigned',
+  reassignment: 'Reassigned',
   status_update: 'Status changed',
   inquiry: 'Inquiry sent',
   implementation_docs_updated: 'Documentation updated',
@@ -33,6 +34,11 @@ function describeActivity(item) {
   const note = displayText(item.notes || item.assignee_notes);
   if (type === 'created' || type === 'request.created') {
     return note || 'Request entered the queue.';
+  }
+  if (type === 'reassignment') {
+    const who = person(item.assigned_to) || '—';
+    const from = person(item.previous_assignee) || '—';
+    return note ? `Reassigned from ${from} to ${who}. ${note}` : `Reassigned from ${from} to ${who}.`;
   }
   if (type === 'assignment' || type === 'request.assigned' || type === 'request.reassigned') {
     const who = person(item.assigned_to) || '—';

@@ -96,7 +96,14 @@ export function flattenZapierPayload(payload = {}) {
 /**
  * Build the assignment payload Zapier email Zaps historically expect.
  */
-export function buildAssignmentZapierPayload({ row = {}, assignedTo, assignedBy, notes = '', supportedBy = '' }) {
+export function buildAssignmentZapierPayload({
+  row = {},
+  assignedTo,
+  assignedBy,
+  notes = '',
+  supportedBy = '',
+  previousAssignee = '',
+}) {
   const description = String(
     row.improvement_description || row.description || row.title || ''
   );
@@ -107,6 +114,8 @@ export function buildAssignmentZapierPayload({ row = {}, assignedTo, assignedBy,
   return flattenZapierPayload({
     assigned_to: assignedTo,
     assigned_by: assignedBy,
+    previous_assignee: previousAssignee || '',
+    reassigned: previousAssignee ? 'yes' : 'no',
     assignee_notes: notes,
     supported_by: supportedBy,
     assigned_date: new Date().toISOString(),

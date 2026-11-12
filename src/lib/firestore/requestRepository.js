@@ -94,6 +94,23 @@ export async function fetchRequestsCursorPage({
   };
 }
 
+const ALL_REQUESTS_PAGE = 250;
+const ALL_REQUESTS_CAP = 2000;
+
+/** Every request, newest first, read in pages up to a safety cap. */
+export async function fetchAllRequests({ classification = null } = {}) {
+  const items = [];
+  let cursor = null;
+  let source = 'requests';
+  do {
+    const page = await fetchRequestsCursorPage({ pageSize: ALL_REQUESTS_PAGE, cursor, classification });
+    source = page.source;
+    items.push(...page.items);
+    cursor = page.hasMore ? page.cursor : null;
+  } while (cursor && items.length < ALL_REQUESTS_CAP);
+  return { items, source };
+}
+
 export async function fetchRequestByTicketOrId(lookup) {
   const q = String(lookup || '').trim();
   if (!q) return null;
