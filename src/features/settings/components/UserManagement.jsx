@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UserPlusIcon,
   MagnifyingGlassIcon,
@@ -9,10 +10,14 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../../../hooks/AuthContext';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { TEAM_USERS_KEY, useTeamUsers } from '../../../hooks/useTeamUsers';
+import { useCursorPages } from '../../../hooks/useCursorPages';
+import { useLocalPages } from '../../../hooks/useLocalPages';
+import TablePagination from '../../../components/shared/TablePagination';
 import {
-  fetchAllUsers,
+  countUserAuditLogs,
   fetchPendingInvites,
-  fetchUserAuditLogs,
+  fetchUserAuditLogPage,
   inviteUser,
   revokeInvite,
   updateUserRole,
@@ -41,6 +46,10 @@ const PERMISSION_MATRIX = [
   { feature: 'Migration & outbox retry', roles: [ROLES.ADMIN] },
 ];
 
+const INVITES_KEY = ['pendingInvites'];
+const AUDIT_PAGE_KEY = ['auditPage'];
+const AUDIT_COUNT_KEY = ['auditCount'];
+
 const TABS = [
   { id: 'members', label: 'Members' },
   { id: 'invites', label: 'Pending invites' },
@@ -52,11 +61,8 @@ export default function UserManagement() {
   const { currentUser } = useAuth();
   const { canManageUsers, canChangeRoles, loading: permLoading } = usePermissions();
 
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState('members');
-  const [users, setUsers] = useState([]);
-  const [invites, setInvites] = useState([]);
-  const [audit, setAudit] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -72,31 +78,36 @@ export default function UserManagement() {
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const [u, i, a] = await Promise.allSettled([
-      fetchAllUsers(),
-      fetchPendingInvites(),
-      fetchUserAuditLogs(40),
-    ]);
-    if (u.status === 'fulfilled') setUsers(u.value);
-    if (i.status === 'fulfilled') setInvites(i.value);
-    if (a.status === 'fulfilled') setAudit(a.value);
-    const failed = [
-      u.status === 'rejected' && 'members',
-      i.status === 'rejected' && 'pending invites',
-      a.status === 'rejected' && 'audit log',
-    ].filter(Boolean);
-    if (failed.length) {
-      [u, i, a].forEach((r) => r.status === 'rejected' && console.error(r.reason));
-      setError(`Could not load ${failed.join(', ')}. Refresh to try again.`);
-    }
-    setLoading(false);
-  }, []);
+  const usersQuery = useTeamUsers({ enabled: canManageUsers });
+  const invitesQuery = useQuery({
+    queryKey: INVITES_KEY,
+    queryFn: fetchPendingInvites,
+    enabled: canManageUsers,
+    staleTime: 10 * 60 * 1000,
+  });
+  const audit = useCursorPages({
+    pageKey: AUDIT_PAGE_KEY,
+    countKey: AUDIT_COUNT_KEY,
+    fetchPage: fetchUserAuditLogPage,
+    fetchCount: countUserAuditLogs,
+    enabled: canManageUsers && tab === 'audit',
+  });
 
-  useEffect(() => {
-    if (canManageUsers) load();
-  }, [canManageUsers, load]);
+  const users = useMemo(() => usersQuery.data || [], [usersQuery.data]);
+  const invites = useMemo(() => invitesQuery.data || [], [invitesQuery.data]);
+  const loading = usersQuery.isLoading || invitesQuery.isLoading;
+  const loadError = [
+    usersQuery.error && 'members',
+    invitesQuery.error && 'pending invites',
+    audit.error && 'audit log',
+  ].filter(Boolean);
+
+  const load = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: TEAM_USERS_KEY });
+    queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+    queryClient.invalidateQueries({ queryKey: AUDIT_PAGE_KEY });
+    queryClient.invalidateQueries({ queryKey: AUDIT_COUNT_KEY });
+  }, [queryClient]);
 
   const stats = useMemo(() => getUserStats(users, invites), [users, invites]);
 
@@ -115,6 +126,8 @@ export default function UserManagement() {
       return matchesSearch && matchesRole && matchesStatus;
     });
   }, [users, search, roleFilter, statusFilter]);
+  const memberPages = useLocalPages(filteredUsers, `${search}|${roleFilter}|${statusFilter}`);
+  const invitePages = useLocalPages(invites);
 
   const handleInvite = async (e) => {
     e.preventDefault();
@@ -211,7 +224,7 @@ export default function UserManagement() {
 
   return (
     <div className="space-y-6">
-      <ModalAlert type="error" message={error} />
+      <ModalAlert type="error" message={error || (loadError.length ? `Could not load ${loadError.join(', ')}. Refresh to try again.` : '')} />
       <ModalAlert type="success" message={success} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -281,7 +294,7 @@ export default function UserManagement() {
                 ) : filteredUsers.length === 0 ? (
                   <tr><td colSpan={6}><EmptyState title="No users match" description="Try adjusting filters or invite someone new." /></td></tr>
                 ) : (
-                  filteredUsers.map((user) => (
+                  memberPages.rows.map((user) => (
                     <tr key={user.id} className={user.isActive === false ? 'opacity-60' : ''}>
                       <td>
                         <div className="flex items-center gap-3">
@@ -337,6 +350,7 @@ export default function UserManagement() {
                 )}
               </tbody>
             </table>
+            <TablePagination pager={memberPages} noun="members" className="border-t border-slate-100" />
           </div>
         </div>
       )}
@@ -359,7 +373,7 @@ export default function UserManagement() {
               ) : invites.length === 0 ? (
                 <tr><td colSpan={5}><EmptyState title="No pending invites" actionLabel="Invite user" onAction={() => setInviteOpen(true)} /></td></tr>
               ) : (
-                invites.map((inv) => (
+                invitePages.rows.map((inv) => (
                   <tr key={inv.id}>
                     <td className="font-medium text-slate-900">{inv.email}</td>
                     <td className="text-slate-600">{inv.displayName || '—'}</td>
@@ -375,6 +389,7 @@ export default function UserManagement() {
               )}
             </tbody>
           </table>
+          <TablePagination pager={invitePages} noun="invites" className="border-t border-slate-100" />
         </div>
       )}
 
@@ -414,10 +429,11 @@ export default function UserManagement() {
 
       {tab === 'audit' && (
         <div className="space-y-2">
-          {audit.length === 0 && !loading && (
+          {audit.loading && <SkeletonTable rows={4} cols={2} />}
+          {audit.rows.length === 0 && !audit.loading && (
             <p className="text-sm text-slate-500 text-center py-8">No audit events yet.</p>
           )}
-          {audit.map((entry) => (
+          {audit.rows.map((entry) => (
             <div key={entry.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-4 rounded-xl border border-slate-100 bg-slate-50/50">
               <div>
                 <p className="text-sm font-semibold text-slate-800 capitalize">{entry.action?.replace(/_/g, ' ')}</p>
@@ -428,6 +444,7 @@ export default function UserManagement() {
               <span className="text-xs text-slate-400 shrink-0">{formatTimestamp(entry.timestamp)}</span>
             </div>
           ))}
+          <TablePagination pager={audit} noun="audit events" className="rounded-xl border border-slate-100" />
         </div>
       )}
 

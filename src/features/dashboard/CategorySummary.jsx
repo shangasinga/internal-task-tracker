@@ -5,6 +5,8 @@ import { MagnifyingGlassIcon, TagIcon, XMarkIcon } from '@heroicons/react/24/out
 import { db } from '../../../firebaseConfig';
 import { usePermissions } from '../../hooks/usePermissions';
 import { UNCATEGORIZED_LABEL, UNCATEGORIZED_TAG } from '../../lib/categoryTag';
+import { useLocalPages } from '../../hooks/useLocalPages';
+import TablePagination from '../../components/shared/TablePagination';
 
 const STATUS_LABELS = {
   scoping: 'Scoping',
@@ -23,8 +25,6 @@ const STATUS_STYLES = {
   solved: 'bg-emerald-50 text-emerald-700 border-emerald-100',
   closed: 'bg-slate-100 text-slate-700 border-slate-200',
 };
-
-const PAGE_SIZE = 12;
 
 async function fetchCategorySummary() {
   const snap = await getDoc(doc(db, 'metrics', 'categories'));
@@ -51,7 +51,6 @@ export default function CategorySummary() {
   const [status, setStatus] = useState('all');
   const [assignee, setAssignee] = useState('all');
   const [query, setQuery] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
   const search = useDeferredValue(query.trim().toLowerCase());
 
   const { data, isLoading } = useQuery({
@@ -103,6 +102,7 @@ export default function CategorySummary() {
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     [rows, category, status, assignee, search]
   );
+  const pager = useLocalPages(filtered, `${category}|${status}|${assignee}|${search}`);
 
   const filteredTotal = filtered.reduce((sum, row) => sum + row.count, 0);
   const grandTotal = Number(data?.total || 0);
@@ -114,12 +114,10 @@ export default function CategorySummary() {
     setStatus('all');
     setAssignee('all');
     setQuery('');
-    setLimit(PAGE_SIZE);
   };
 
   const pickCategory = (tag) => {
     setCategory((current) => (current === tag ? 'all' : tag));
-    setLimit(PAGE_SIZE);
   };
 
   if (loading || !isAdmin) return null;
@@ -190,10 +188,7 @@ export default function CategorySummary() {
               <input
                 type="search"
                 value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setLimit(PAGE_SIZE);
-                }}
+                onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search category, tag, status, or person"
                 aria-label="Search categories"
                 className="form-input !pl-10"
@@ -251,7 +246,7 @@ export default function CategorySummary() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filtered.slice(0, limit).map((row) => (
+                  {pager.rows.map((row) => (
                     <tr key={`${row.categoryTag}|${row.status}|${row.assignee}`} className="hover:bg-slate-50/70">
                       <td className="px-4 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -276,15 +271,7 @@ export default function CategorySummary() {
                   ))}
                 </tbody>
               </table>
-              {filtered.length > limit && (
-                <button
-                  type="button"
-                  onClick={() => setLimit((n) => n + PAGE_SIZE * 2)}
-                  className="w-full border-t border-slate-100 py-2.5 text-xs font-semibold text-amber-700 hover:bg-amber-50/50"
-                >
-                  Show more ({filtered.length - limit} remaining)
-                </button>
-              )}
+              <TablePagination pager={pager} noun="groups" className="border-t border-slate-100" />
             </div>
           )}
         </div>

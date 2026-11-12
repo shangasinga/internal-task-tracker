@@ -12,10 +12,11 @@ import { db } from '../../../firebaseConfig';
 import { normalizeRequest, assigneeEmail, getRequestPriority, isHandledByOthers } from '../../utils/requestUtils';
 import { normalizeRequestStatus, statusToDisplay } from '../../constants/taskConstants';
 import { fetchAllRequests } from './requestRepository';
+import { PAGE_SIZE } from './paging';
 
 export { searchTerms } from '../searchTerms';
 
-export const LIST_PAGE_SIZE = 25;
+export const LIST_PAGE_SIZE = PAGE_SIZE;
 const MAX_IN_VALUES = 30;
 
 /**

@@ -17,8 +17,10 @@ vi.mock('../../firebaseConfig', () => ({
 const { fetchRequestListPage, countRequestList, countAssigneeHealth, searchTerms, LIST_PAGE_SIZE } = await import(
   '../../src/lib/firestore/requestList'
 );
+const { fetchUserAuditLogPage, countUserAuditLogs } = await import('../../src/lib/userService');
 
 const ME = 'me@example.com';
+const ADMIN = 'admin@example.com';
 const TEAM = ['amy@example.com', 'ben@example.com'];
 const STATUSES = ['scoping', 'In Progress', 'on_hold', 'deferred', 'solved'];
 const DAY = 86400000;
@@ -50,6 +52,14 @@ describe('request list queries against Firestore', () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, `users/${ME}`), { email: ME, role: 'member', status: 'active', isActive: true });
+      await setDoc(doc(db, `users/${ADMIN}`), { email: ADMIN, role: 'admin', status: 'active', isActive: true });
+      for (let i = 0; i < 30; i += 1) {
+        await setDoc(doc(db, `userAuditLogs/log${String(i).padStart(2, '0')}`), {
+          action: 'role_changed',
+          performedBy: ADMIN,
+          timestamp: Timestamp.fromMillis(Date.parse('2026-11-01T00:00:00Z') + i * 1000),
+        });
+      }
       for (let i = 0; i < TOTAL; i += 1) {
         const data = seedRequest(i);
         await setDoc(doc(db, `requests/${data.ticketNumber}`), data);
@@ -111,6 +121,40 @@ describe('request list queries against Firestore', () => {
 
     const none = await fetchRequestListPage({ view: 'all', terms: searchTerms('zzzz') }, null);
     expect(none.items).toHaveLength(0);
+  });
+
+  it('falls back to "anyone except me" when the team is larger than 30', async () => {
+    const bigTeam = [...TEAM, ...Array.from({ length: 40 }, (_, i) => `person${i}@example.com`)];
+    const filters = { view: 'others', me: ME, teammates: bigTeam };
+    const others = await fetchRequestListPage(filters, null);
+    expect(others.source).toBe('firestore');
+    expect(others.items).toHaveLength(20);
+    expect(others.items.every((r) => TEAM.includes(r.assigned_to))).toBe(true);
+    expect(await countRequestList(filters)).toBe(20);
+  });
+
+  it('searches within one person\'s queue', async () => {
+    const mine = await fetchRequestListPage({ view: 'mine', me: ME, terms: searchTerms('REQ-2026-000004') }, null);
+    expect(mine.items.map((r) => r.ticketNumber)).toEqual(['REQ-2026-000004']);
+    const notMine = await fetchRequestListPage({ view: 'mine', me: ME, terms: searchTerms('REQ-2026-000005') }, null);
+    expect(notMine.items).toHaveLength(0);
+  });
+
+  it('pages the audit log 25 at a time, newest first, for an administrator', async () => {
+    const memberDb = holder.db;
+    holder.db = testEnv.authenticatedContext('admin-uid', { email: ADMIN }).firestore();
+    try {
+      const first = await fetchUserAuditLogPage(null);
+      expect(first.items).toHaveLength(25);
+      expect(first.items[0].id).toBe('log29');
+      expect(first.hasMore).toBe(true);
+      const second = await fetchUserAuditLogPage(first.cursor);
+      expect(second.items.map((e) => e.id)).toEqual(['log04', 'log03', 'log02', 'log01', 'log00']);
+      expect(second.hasMore).toBe(false);
+      expect(await countUserAuditLogs()).toBe(30);
+    } finally {
+      holder.db = memberDb;
+    }
   });
 
   it('counts overdue and paused work for one person', async () => {

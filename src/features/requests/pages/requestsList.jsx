@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../../hooks/AuthContext";
 import TaskSidePanel from "../components/requestsListComponents/TaskSidePanel";
 import { TASK_STATUSES } from "../../../constants/catalog";
@@ -19,7 +18,9 @@ import SectionErrorBoundary from "../../../components/shared/SectionErrorBoundar
 import { usePagedRequests } from "../../../hooks/usePagedRequests";
 import { useAppMetrics } from "../../../hooks/useAppMetrics";
 import { fetchRequestListPage, searchTerms } from "../../../lib/firestore/requestList";
-import { fetchAllUsers } from "../../../lib/userService";
+import { useTeamUsers } from "../../../hooks/useTeamUsers";
+import { useDebounced } from "../../../hooks/useDebounced";
+import TablePagination from "../../../components/shared/TablePagination";
 
 function requestCode(row, length) {
   return displayText(row?.row_id || row?.ticketNumber || row?.id).slice(0, length);
@@ -63,15 +64,6 @@ async function fetchEveryMatch(filters, cap = 2000) {
   return rows;
 }
 
-function useDebounced(value, ms) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return debounced;
-}
-
 const ACTION_LABELS = {
   detail: "View details",
   assign: "Assign",
@@ -101,12 +93,12 @@ function RequestList() {
   const debouncedSearch = useDebounced(searchItem, 300)
   const me = (currentUser?.email || '').toLowerCase()
 
-  const { data: teamEmails = [] } = useQuery({
-    queryKey: ['teamEmails'],
-    queryFn: async () => (await fetchAllUsers()).map((u) => String(u.email || u.id || '').toLowerCase()).filter((e) => e.includes('@')),
-    enabled: viewMode === 'others',
-    staleTime: 10 * 60 * 1000,
-  })
+  const team = useTeamUsers({ enabled: viewMode === 'others' })
+  const teamEmails = useMemo(
+    () => (team.data || []).map((u) => String(u.email || u.id || '').toLowerCase()).filter((e) => e.includes('@')),
+    [team.data]
+  )
+  const teamReady = viewMode !== 'others' || team.isSuccess || team.isError
 
   const filters = useMemo(() => ({
     view: viewMode,
@@ -118,7 +110,7 @@ function RequestList() {
     terms: searchTerms(debouncedSearch),
   }), [viewMode, me, teamEmails, selected, priorityFilter, classificationFilter, debouncedSearch])
 
-  const list = usePagedRequests(filters, { enabled: Boolean(me) })
+  const list = usePagedRequests(filters, { enabled: Boolean(me) && teamReady })
   const { data: metrics, isLoading: metricsLoading } = useAppMetrics()
   const counts = metrics?.requests || {}
 
@@ -129,9 +121,6 @@ function RequestList() {
     { label: 'Deferred', value: counts.deferred },
     { label: 'Solved', value: counts.solved },
   ]
-
-  const firstShown = list.rows.length ? list.page * list.pageSize + 1 : 0
-  const lastShown = list.page * list.pageSize + list.rows.length
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -430,33 +419,7 @@ function RequestList() {
             </table>
           </div>
 
-          <div className="table-pagination">
-            <p className="text-sm text-slate-500">
-              Showing {firstShown}–{lastShown}
-              {list.total != null ? ` of ${list.total}` : ''}
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={list.previous}
-                disabled={!list.hasPrevious || list.fetching}
-                className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <span className="text-xs font-medium text-slate-600 tabular-nums" aria-live="polite">
-                Page {list.page + 1}{list.totalPages ? ` of ${list.totalPages}` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={list.next}
-                disabled={!list.hasNext || list.fetching}
-                className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <TablePagination pager={list} noun="requests" />
         </div>
       </div>
 

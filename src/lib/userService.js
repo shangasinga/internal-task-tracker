@@ -3,14 +3,15 @@ import {
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   serverTimestamp,
   writeBatch,
   query,
   orderBy,
-  limit,
   where,
 } from 'firebase/firestore';
 import { db } from '../../firebaseConfig';
+import { fetchCursorPage } from './firestore/paging';
 import { bumpAppMetrics } from './firestore/metrics';
 import { normalizeRole, ROLES } from '../constants/roles';
 
@@ -55,17 +56,13 @@ export async function fetchPendingInvites() {
     .sort((a, b) => (a.email || '').localeCompare(b.email || ''));
 }
 
-export async function fetchUserAuditLogs(max = 50) {
-  try {
-    const q = query(collection(db, AUDIT), orderBy('timestamp', 'desc'), limit(max));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch {
-    const snap = await getDocs(collection(db, AUDIT));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .slice(0, max);
-  }
+/** 25 audit events per page, newest first. */
+export function fetchUserAuditLogPage(cursor = null) {
+  return fetchCursorPage(query(collection(db, AUDIT), orderBy('timestamp', 'desc')), cursor);
+}
+
+export async function countUserAuditLogs() {
+  return (await getCountFromServer(collection(db, AUDIT))).data().count;
 }
 
 export async function inviteUser({ email, displayName, role, department, invitedBy }) {

@@ -13,9 +13,11 @@ import { TableActionsMenu } from '../../components/shared/TableRowActions';
 import TaskSidePanel from '../requests/components/requestsListComponents/TaskSidePanel';
 import SectionErrorBoundary from '../../components/shared/SectionErrorBoundary';
 import { usePagedRequests } from '../../hooks/usePagedRequests';
-import { countAssigneeHealth } from '../../lib/firestore/requestList';
+import { countAssigneeHealth, searchTerms } from '../../lib/firestore/requestList';
 import { displayText } from '../../utils/displayText';
-import { DocumentTextIcon, ExclamationTriangleIcon, PauseCircleIcon } from '@heroicons/react/24/outline';
+import TablePagination from '../../components/shared/TablePagination';
+import { useDebounced } from '../../hooks/useDebounced';
+import { DocumentTextIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, PauseCircleIcon } from '@heroicons/react/24/outline';
 
 const ACTION_LABELS = {
   detail: 'View details',
@@ -32,7 +34,9 @@ function MyWork() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelSection, setPanelSection] = useState('overview');
 
-  const filters = useMemo(() => ({ view: 'mine', me }), [me]);
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounced(search, 300);
+  const filters = useMemo(() => ({ view: 'mine', me, terms: searchTerms(debouncedSearch) }), [me, debouncedSearch]);
   const list = usePagedRequests(filters, { enabled: Boolean(me) });
   const health = useQuery({
     queryKey: ['requestCount', 'health', me],
@@ -62,9 +66,6 @@ function MyWork() {
     openPanel(row, 'overview');
   };
 
-  const firstShown = list.rows.length ? list.page * list.pageSize + 1 : 0;
-  const lastShown = list.page * list.pageSize + list.rows.length;
-
   return (
     <div className="space-y-6">
       <PageHeader title="My work" subtitle="Requests assigned to you, newest first." />
@@ -76,16 +77,27 @@ function MyWork() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="table-toolbar">
+        <div className="table-toolbar flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
+          <div className="relative w-full sm:max-w-xs">
+            <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search ticket, title, system…"
+              aria-label="Search my requests"
+              className="form-input !pl-10"
+            />
+          </div>
         </div>
         {list.error && <p role="alert" className="alert-error m-4">Your requests could not be loaded. Refresh to try again.</p>}
         {list.loading ? (
           <div className="p-6"><SkeletonTable rows={4} cols={5} /></div>
         ) : list.rows.length === 0 ? (
           <EmptyState
-            title="Nothing assigned"
-            description="Requests assigned to you will appear here."
+            title={debouncedSearch ? 'No matches' : 'Nothing assigned'}
+            description={debouncedSearch ? 'Try a ticket number or a different word.' : 'Requests assigned to you will appear here.'}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -145,22 +157,7 @@ function MyWork() {
             </table>
           </div>
         )}
-        <div className="table-pagination">
-          <p className="text-sm text-slate-500">
-            Showing {firstShown}–{lastShown}{list.total != null ? ` of ${list.total}` : ''}
-          </p>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={list.previous} disabled={!list.hasPrevious || list.fetching} className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40">
-              Previous
-            </button>
-            <span className="text-xs font-medium text-slate-600 tabular-nums">
-              Page {list.page + 1}{list.totalPages ? ` of ${list.totalPages}` : ''}
-            </span>
-            <button type="button" onClick={list.next} disabled={!list.hasNext || list.fetching} className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40">
-              Next
-            </button>
-          </div>
-        </div>
+        <TablePagination pager={list} noun="requests" />
       </div>
 
       {panelOpen && selectedRow && (

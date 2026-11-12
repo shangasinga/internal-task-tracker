@@ -1,32 +1,33 @@
-export default function TablePagination({
-  pageIndex,
-  totalPages,
-  pageSize,
-  totalItems,
-  currentCount,
-  onPrev,
-  onNext,
-  isLoading,
-  itemLabel = 'items',
-}) {
-  const start = totalItems === 0 ? 0 : pageIndex * pageSize + 1;
-  const end = Math.min(pageIndex * pageSize + currentCount, totalItems);
-
+/** Footer for any paged table; takes the object returned by useCursorPages or useLocalPages. */
+export default function TablePagination({ pager, noun = 'rows', className = '' }) {
+  const { page, pageSize, rows, total, totalPages, hasNext, hasPrevious, next, previous, fetching } = pager;
+  const first = rows.length ? page * pageSize + 1 : 0;
+  const last = page * pageSize + rows.length;
   return (
-    <div className="table-pagination">
+    <div className={`table-pagination ${className}`}>
       <p className="text-sm text-slate-500">
-        {totalItems === 0
-          ? `No ${itemLabel}`
-          : `Showing ${start}–${end} of ${totalItems} ${itemLabel}`}
+        {rows.length ? `Showing ${first}–${last}` : `No ${noun}`}
+        {rows.length && total != null ? ` of ${total}` : ''}
       </p>
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onPrev} disabled={pageIndex === 0 || isLoading} className="btn-secondary py-2 px-3 text-xs disabled:opacity-40">
+        <button
+          type="button"
+          onClick={previous}
+          disabled={!hasPrevious || fetching}
+          className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40"
+        >
           Previous
         </button>
-        <span className="text-xs text-slate-500 px-2">
-          Page {totalPages === 0 ? 0 : pageIndex + 1} of {totalPages || 1}
+        <span className="text-xs font-medium text-slate-600 tabular-nums" aria-live="polite">
+          Page {page + 1}
+          {totalPages ? ` of ${totalPages}` : ''}
         </span>
-        <button type="button" onClick={onNext} disabled={pageIndex >= totalPages - 1 || isLoading} className="btn-secondary py-2 px-3 text-xs disabled:opacity-40">
+        <button
+          type="button"
+          onClick={next}
+          disabled={!hasNext || fetching}
+          className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40"
+        >
           Next
         </button>
       </div>

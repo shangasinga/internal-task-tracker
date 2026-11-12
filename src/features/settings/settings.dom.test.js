@@ -169,7 +169,9 @@ describe('Dashboard category search', () => {
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
     const table = screen.getByRole('table');
     expect(within(table).getAllByText('logistics')).toHaveLength(2);
-    expect(screen.getByText(/of/).textContent).toMatch(/2\s*of\s*9/);
+    expect(screen.getAllByText(/of/).some((el) => /2\s*of\s*9 requests/.test(el.textContent))).toBe(true);
+    expect(screen.getByText('Showing 1–2 of 2')).toBeTruthy();
+    expect(screen.getByText('Page 1 of 1')).toBeTruthy();
   });
 
   it('filters by clicking a category card and clears back to all', async () => {
