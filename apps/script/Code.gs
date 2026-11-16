@@ -7,6 +7,16 @@
  *   INGEST_URL               https://us-central1-bms-task-mgt.cloudfunctions.net/ingestFormSubmission
  *   FORM_INGESTION_SECRET    same value as Cloud Functions FORM_INGESTION_SECRET
  *
+ * Team notification (optional — sensible defaults when unset):
+ *   TEAM_NOTIFY_ENABLED      "false" to disable the group email without redeploying (default: true)
+ *   TEAM_NOTIFY_EMAIL        group recipient (default: bms@sunking.com)
+ *   TEAM_NOTIFY_FROM_NAME    From display name (default: "BMS Automation Intake")
+ *
+ * The notification is sent by MailApp as the account that owns the form-submit
+ * trigger, so install/authorize this script under bms.scripts@sunking.com for
+ * the sender address to match. MailApp only sets the display name via `name`;
+ * the mailbox itself must be bms.scripts@sunking.com.
+ *
  * This script does not store Zapier URLs, Cloudinary secrets, or Firestore credentials.
  */
 
@@ -51,12 +61,34 @@ function onFormSubmit(e) {
     questionTitles: Object.keys(answers),
   };
 
-  var result = postWithRetry_(config.url, config.secret, body);
+  var ingest = { ok: false, code: 0, ticketNumber: '', needsReview: false, error: '' };
+  try {
+    var result = postWithRetry_(config.url, config.secret, body);
+    ingest = parseIngestResult_(result);
+  } catch (err) {
+    ingest.error = String((err && err.message) || err);
+  }
+
+  // Team alert must never break ingestion, and must fire even when ingestion failed.
+  notifyBmsTeam_(config, {
+    sourceResponseId: responseId,
+    submittedAt: submittedAt,
+    requesterEmail: respondentEmail,
+    fields: fields,
+    ingest: ingest,
+  });
+
+  if (!ingest.ok) {
+    throw new Error('Ingest failed: ' + ingest.error);
+  }
+
   console.log(
     JSON.stringify({
       ok: true,
       sourceResponseId: responseId,
-      status: result.code,
+      status: ingest.code,
+      ticketNumber: ingest.ticketNumber,
+      notified: config.notifyEnabled ? config.notifyEmail : 'disabled',
       captured: {
         description: Boolean(description),
         department: Boolean(department),
@@ -66,6 +98,101 @@ function onFormSubmit(e) {
       questionTitles: Object.keys(answers),
     })
   );
+}
+
+/**
+ * Success shape from ingestFormSubmission: 201/200 with
+ * { ok, created, requestId, ticketNumber, needsReview, processingStatus }.
+ */
+function parseIngestResult_(result) {
+  var parsed = {};
+  try {
+    parsed = JSON.parse(result.body) || {};
+  } catch (ignore) {}
+  return {
+    ok: result.code >= 200 && result.code < 300 && parsed.ok !== false,
+    code: result.code,
+    ticketNumber: String(parsed.ticketNumber || ''),
+    needsReview: Boolean(parsed.needsReview),
+    error: '',
+  };
+}
+
+/**
+ * Internal heads-up to the BMS team when a form is submitted.
+ * Deliberately sent through MailApp here (internal, fire-and-forget) rather
+ * than the Zapier outbox: requester-facing confirmations still go through
+ * Cloud Functions → Zapier. Never throws — a broken email must not fail intake.
+ */
+function notifyBmsTeam_(config, ctx) {
+  if (!config.notifyEnabled) return;
+  try {
+    var fields = ctx.fields || {};
+    var ingest = ctx.ingest || { ok: false };
+    var ticket = ingest.ticketNumber || '';
+    var requestType = asText_(fields.requestType) || 'Automation request';
+    var subject = ingest.ok
+      ? 'New request ' + (ticket ? ticket + ' — ' : '') + truncate_(requestType, 60)
+      : 'INGESTION FAILED — form submission ' + ctx.sourceResponseId;
+
+    var rows = [
+      ['Request ID', ticket || '(not allocated)'],
+      ['Status', ingest.ok ? (ingest.needsReview ? 'Received — needs review' : 'Received') : 'INGESTION FAILED — investigate'],
+      ['Request type', asText_(fields.requestType)],
+      ['Systems', asList_(fields.systems).join(', ')],
+      ['Department', asText_(fields.department)],
+      ['Countries', asList_(fields.countries).join(', ')],
+      ['Priority', asText_(fields.priority)],
+      ['Time requirement', asText_(fields.timeRequirementDays)],
+      ['Assign To', asText_(fields.submittedAssignee)],
+      ['Requester', asText_(ctx.requesterEmail)],
+      ['Submitted (UTC)', ctx.submittedAt ? ctx.submittedAt.toISOString() : ''],
+      ['Form response ID', asText_(ctx.sourceResponseId)],
+    ];
+
+    var text = subject + '\n\n' + rows.map(function (row) {
+      return row[0] + ': ' + (row[1] || '—');
+    }).join('\n');
+    if (ingest.error) text += '\n\nIngest error: ' + ingest.error;
+
+    var html = '<p><b>' + escapeHtml_(subject) + '</b></p>' +
+      '<table cellpadding="4" cellspacing="0" style="border-collapse:collapse">' +
+      rows.map(function (row) {
+        return '<tr><td style="border:1px solid #ccc"><b>' + escapeHtml_(row[0]) +
+          '</b></td><td style="border:1px solid #ccc">' +
+          escapeHtml_(row[1] || '—').replace(/\n/g, '<br>') + '</td></tr>';
+      }).join('') +
+      '</table>';
+    var description = asText_(fields.description);
+    if (description) {
+      html += '<p><b>Description</b></p><p>' + escapeHtml_(description).replace(/\n/g, '<br>') + '</p>';
+      text += '\n\nDescription:\n' + description;
+    }
+    if (ingest.error) html += '<p><b>Ingest error:</b> ' + escapeHtml_(ingest.error) + '</p>';
+
+    MailApp.sendEmail({
+      to: config.notifyEmail,
+      name: config.notifyFromName,
+      subject: '[BMS Tracker] ' + subject,
+      htmlBody: html,
+      body: text,
+    });
+  } catch (err) {
+    console.error('notifyBmsTeam failed: ' + String((err && err.message) || err));
+  }
+}
+
+function truncate_(value, max) {
+  var text = asText_(value);
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+function escapeHtml_(value) {
+  return asText_(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 /**
@@ -184,7 +311,16 @@ function readConfig_() {
       'Set Script Properties INGEST_URL and FORM_INGESTION_SECRET before submitting the form.'
     );
   }
-  return { url: url, secret: secret };
+  return {
+    url: url,
+    secret: secret,
+    notifyEnabled:
+      String(props.getProperty('TEAM_NOTIFY_ENABLED') || 'true').toLowerCase() !==
+      'false',
+    notifyEmail: props.getProperty('TEAM_NOTIFY_EMAIL') || 'bms@sunking.com',
+    notifyFromName:
+      props.getProperty('TEAM_NOTIFY_FROM_NAME') || 'BMS Automation Intake',
+  };
 }
 
 function postWithRetry_(url, secret, body) {

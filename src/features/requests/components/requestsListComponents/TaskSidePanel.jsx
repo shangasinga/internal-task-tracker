@@ -35,6 +35,9 @@ import {
   updateIntakeImplementationDocs,
 } from '../../../../lib/taskService';
 import { setRequestFlags } from '../../../../lib/requestCollaboration';
+import { normalizeParticipants, participantOptions } from '../../../../lib/participants';
+import { updateRequestParticipants } from '../../../../lib/requestParticipants';
+import ParticipantPicker from './ParticipantPicker';
 import ImplementationDocumentationForm from './ImplementationDocumentationForm';
 import ImplementationDocumentationView from './ImplementationDocumentationView';
 import RequestInquiries from './RequestInquiries';
@@ -95,6 +98,7 @@ export default function TaskSidePanel({
 
   const [assignTo, setAssignTo] = useState(fieldText(row?.assignedTo || row?.assigned_to));
   const [assignNotes, setAssignNotes] = useState('');
+  const [participants, setParticipants] = useState(() => normalizeParticipants(row?.participants));
   const [categoryTag, setCategoryTag] = useState(
     typeof row?.categoryTag === 'string' && row.categoryTag !== 'other' ? row.categoryTag : ''
   );
@@ -127,6 +131,7 @@ export default function TaskSidePanel({
     setClosureDays(fieldText(row?.estimated_closure_days));
     setObservation(fieldText(row?.observation));
     setAssignTo(fieldText(row?.assignedTo || row?.assigned_to));
+    setParticipants(normalizeParticipants(row?.participants));
     setCategoryTag(typeof row?.categoryTag === 'string' && row.categoryTag !== 'other' ? row.categoryTag : '');
     setNeedsClarification(!!row?.needsClarification);
     setNeedsRework(!!row?.needsRework);
@@ -185,6 +190,16 @@ export default function TaskSidePanel({
   const showImplDocsForm = status === 'solved';
   const isAlreadyDone = currentStatus === 'solved';
   const canEditWorkflow = canAssignTasks;
+
+  const ownerEmail =
+    fieldText(assignTo) || fieldText(row?.assignedTo || row?.assigned_to);
+  const participantSelectOptions = participantOptions(activeUsers, {
+    excludeEmail: ownerEmail,
+    selected: participants,
+  });
+  const participantName = (email) =>
+    activeUsers.find((user) => String(user?.email || '').toLowerCase() === email)
+      ?.displayName || String(email).split('@')[0];
 
   const priorityTabs = PRIORITIES.map((p) => ({ id: p.value, label: p.label }));
 
@@ -307,6 +322,35 @@ export default function TaskSidePanel({
     }
   };
 
+  const handleSaveParticipants = async () => {
+    setError('');
+    setSuccess('');
+    if (!canEditWorkflow) {
+      setError('You do not have permission to update participants.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await updateRequestParticipants({
+        row,
+        participants,
+        currentUserEmail: currentUser?.email,
+      });
+      setParticipants(saved);
+      setSuccess(
+        saved.length
+          ? 'Participants saved.'
+          : 'Participants cleared.'
+      );
+      onRefresh?.();
+      await reloadActivity();
+    } catch (err) {
+      setError(err.message || 'Participants could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleStatusSave = async () => {
     setError('');
     setSuccess('');
@@ -349,7 +393,7 @@ export default function TaskSidePanel({
 
     setSaving(true);
     try {
-      await updateIntakeTaskStatus({
+      const saved = await updateIntakeTaskStatus({
         row,
         status,
         priority,
@@ -360,7 +404,11 @@ export default function TaskSidePanel({
         currentUserEmail: currentUser?.email,
         ...(status === 'deferred' && deferralReviewDate ? { deferralReviewDate } : {}),
         ...(docsPayload ? { implementationDocumentation: docsPayload } : {}),
+        ...(status === 'solved' ? { participants } : {}),
       });
+      if (status === 'solved' && Array.isArray(saved.participants)) {
+        setParticipants(saved.participants);
+      }
       if (docsPayload) setImplDocs(docsPayload);
       setSuccess('Workflow updated.');
       onRefresh?.();
@@ -486,6 +534,14 @@ export default function TaskSidePanel({
             </section>
             <div className="grid grid-cols-2 gap-4">
               <DetailField label="Assigned to" value={row.assignedTo || row.assigned_to || 'Unassigned'} />
+              <DetailField
+                label="Contributors"
+                value={
+                  normalizeParticipants(row?.participants)
+                    .map((email) => participantName(email))
+                    .join(', ') || '—'
+                }
+              />
               <DetailField
                 label="Category"
                 value={
@@ -684,6 +740,33 @@ export default function TaskSidePanel({
                   {saving ? 'Saving…' : 'Confirm assignment'}
                 </button>
               </div>
+            </section>
+
+            <section className="pt-5 border-t border-slate-100">
+              <h3 className="text-sm font-semibold text-slate-800 mb-1">Contributors (optional)</h3>
+              <p className="text-xs text-slate-500 mb-2">
+                Up to 4 other active Administrators or Members who contributed to solving this
+                request. The owner above stays accountable for the SLA, and contributors are not
+                notified.
+              </p>
+              <ParticipantPicker
+                value={participants}
+                options={participantSelectOptions}
+                onAdd={(email) => setParticipants((current) => [...current, email])}
+                onRemove={(email) =>
+                  setParticipants((current) => current.filter((item) => item !== email))
+                }
+                disabled={!canEditWorkflow}
+                saving={saving}
+              />
+              <button
+                type="button"
+                className="btn-secondary w-full mt-3"
+                onClick={handleSaveParticipants}
+                disabled={!canEditWorkflow || saving}
+              >
+                {saving ? 'Saving…' : 'Save participants'}
+              </button>
             </section>
 
             <section className="pt-5 border-t border-slate-100">

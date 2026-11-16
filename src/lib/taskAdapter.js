@@ -127,6 +127,11 @@ export function normalizeIntakeDoc(id, data = {}, sourceCollection = 'tasks') {
     requestor: requester,
     requesterEmail: data.requesterEmail || requester,
     assigned_to: typeof assignee === 'string' ? assignee : String(assignee || ''),
+    participants: asArray(data.participants).length
+      ? asArray(data.participants)
+      : data.supported_by
+        ? [String(data.supported_by).trim().toLowerCase()].filter(Boolean)
+        : [],
     assignee_notes: typeof assigneeNotes === 'string' ? assigneeNotes : String(assigneeNotes || ''),
     assigned_by: data.assigned_by || data.assignment?.assignedBy || '',
     request_status: statusToLegacy(status),

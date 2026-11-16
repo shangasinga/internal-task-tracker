@@ -182,6 +182,7 @@ export function buildStatusZapierPayload({
     from_status: fromStatus,
     to_status: status,
     assigned_to: row.assigned_to || row.assignedTo || '',
+    participants: (Array.isArray(row.participants) ? row.participants : []).join(', '),
     event: 'task_status_changed',
   });
 }

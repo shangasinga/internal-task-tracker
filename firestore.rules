@@ -86,6 +86,14 @@ service cloud.firestore {
       return isAuthenticated() && active(userDoc()) && roleName(userDoc()) != 'viewer';
     }
 
+    // Participants = contributors who helped solve a request (max 4). Owner
+    // accountability, SLA notifications, and metrics stay on the single assignee.
+    function validParticipantsShape() {
+      return !('participants' in request.resource.data)
+        || (request.resource.data.participants is list
+            && request.resource.data.participants.size() <= 4);
+    }
+
     // --- users ---
     match /users/{userId} {
       allow read: if isAuthenticated();
@@ -119,7 +127,8 @@ service cloud.firestore {
       allow create: if false; // Cloud Functions / Admin SDK only (Phase 4)
       allow update: if canMutate()
         && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['ticketNumber', 'sourceResponseId', 'schemaVersion']);
+            .hasAny(['ticketNumber', 'sourceResponseId', 'schemaVersion'])
+        && validParticipantsShape();
       allow delete: if isAdmin();
 
       match /auditEvents/{eventId} {

@@ -556,6 +556,10 @@ interface TrackerRequest {
   deferralReviewDate?: Timestamp;
 
   assignment?: Assignment;
+  /** Contributors who helped solve the request (max 4). The single
+   * `assignment` remains accountable for SLA notifications and completion
+   * metrics; participants exist for workload visibility only. */
+  participants?: string[];
   flags: {
     needsClarification: boolean;
     needsRework: boolean;

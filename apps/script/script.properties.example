@@ -3,6 +3,15 @@
 #
 # INGEST_URL is the deployed ingestFormSubmission HTTPS URL.
 # FORM_INGESTION_SECRET must equal the Cloud Functions secret of the same name.
+#
+# Team notification on every form submit (sent via MailApp as the trigger-owning
+# account — authorize this script under bms.scripts@sunking.com):
+#   TEAM_NOTIFY_EMAIL      group recipient
+#   TEAM_NOTIFY_FROM_NAME  From display name
+#   TEAM_NOTIFY_ENABLED    set to "false" to turn the email off without redeploying
 
 INGEST_URL=
 FORM_INGESTION_SECRET=
+TEAM_NOTIFY_EMAIL=bms@sunking.com
+TEAM_NOTIFY_FROM_NAME=BMS Automation Intake
+TEAM_NOTIFY_ENABLED=true

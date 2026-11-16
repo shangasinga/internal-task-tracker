@@ -31,6 +31,7 @@ import {
   firstImplementationDocError,
 } from '../utils/implementationDocsValidation';
 import { notifyRecipient } from './requestCollaboration';
+import { assertValidParticipants } from './requestParticipants';
 import { normalizeTaskStatus } from '../constants/taskConstants';
 
 export { checkConversionCriteria };
@@ -439,6 +440,7 @@ export async function updateIntakeTaskStatus({
   currentUserEmail,
   implementationDocumentation,
   deferralReviewDate,
+  participants,
 }) {
   const requestRef = getIntakeDocRef(db, row);
   const prevStatus = getRequestStatus(row);
@@ -497,6 +499,10 @@ export async function updateIntakeTaskStatus({
     closureData.reopenReason = observation || '';
   }
 
+  if (participants !== undefined) {
+    closureData.participants = await assertValidParticipants(participants, row);
+  }
+
   const batch = writeBatch(db);
   batch.set(requestRef, canonicalRequestFields(closureData), { merge: true });
   const activityRef = doc(collection(requestRef, 'activity'));
@@ -508,6 +514,7 @@ export async function updateIntakeTaskStatus({
     toPriority: priority,
     observation: observation || '',
     estimated_closure_days: Number.isInteger(days) ? days : null,
+    ...(closureData.participants ? { participants: closureData.participants } : {}),
     user: currentUserEmail || '',
     timestamp: serverTimestamp(),
   });

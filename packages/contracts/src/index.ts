@@ -68,6 +68,15 @@ export interface Assignment {
   assignedAt?: string;
 }
 
+/**
+ * Contributors who helped solve a request without owning it. The single
+ * `assignment` above stays accountable for SLA notifications and completion
+ * metrics; participants are recorded for workload visibility only.
+ */
+export const MAX_PARTICIPANTS = 4;
+
+export type RequestParticipants = string[];
+
 export interface TrackerRequestFlags {
   needsClarification: boolean;
   needsRework: boolean;

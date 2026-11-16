@@ -8,6 +8,7 @@ const TYPE_LABELS = {
   assignment: 'Assigned',
   reassignment: 'Reassigned',
   status_update: 'Status changed',
+  participants_updated: 'Contributors updated',
   inquiry: 'Inquiry sent',
   implementation_docs_updated: 'Documentation updated',
   comment: 'Comment',
@@ -43,6 +44,14 @@ function describeActivity(item) {
   if (type === 'assignment' || type === 'request.assigned' || type === 'request.reassigned') {
     const who = person(item.assigned_to) || '—';
     return note ? `Assigned to ${who}. ${note}` : `Assigned to ${who}.`;
+  }
+  if (type === 'participants_updated') {
+    const list = Array.isArray(item.participants)
+      ? item.participants.map((email) => person(email)).filter(Boolean)
+      : [];
+    return list.length
+      ? `Contributors set to ${list.join(', ')}.`
+      : 'Contributors cleared.';
   }
   if (type === 'status_update') {
     const from = statusToDisplay(displayText(item.fromStatus) || item.fromStatus);
