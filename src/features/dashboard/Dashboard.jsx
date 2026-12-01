@@ -21,6 +21,7 @@ import { fetchRecentRequests } from '../../lib/firestore/api';
 import { normalizeRequestStatus } from '../../constants/taskConstants';
 import { useActiveUsers } from '../../hooks/useActiveUsers';
 import CategorySummary from './CategorySummary';
+import MarketDepartmentReport from './MarketDepartmentReport';
 
 const LIST_STALE_MS = 60 * 1000;
 
@@ -180,6 +181,8 @@ const Dashboard = () => {
         </div>
 
         <CategorySummary />
+
+        <MarketDepartmentReport />
 
         <section className="dashboard-panel dashboard-panel-wide">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">

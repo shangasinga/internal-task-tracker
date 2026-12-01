@@ -86,6 +86,10 @@ service cloud.firestore {
       return isAuthenticated() && active(userDoc()) && roleName(userDoc()) != 'viewer';
     }
 
+    function isTeamReport(docId) {
+      return docId in ['markets', 'departments'];
+    }
+
     // Participants = contributors who helped solve a request (max 4). Owner
     // accountability, SLA notifications, and metrics stay on the single assignee.
     function validParticipantsShape() {
@@ -302,10 +306,12 @@ service cloud.firestore {
       allow write: if canMutate();
     }
 
-    // Client counters live here: metrics/app and metrics/user_{email}
+    // Client counters live here: metrics/app and metrics/user_{email}.
+    // metrics/markets and metrics/departments are written by the nightly job
+    // only, and are reports for Administrators and Members.
     match /metrics/{docId} {
-      allow read: if canReadApp();
-      allow write: if canMutate();
+      allow read: if (isTeamReport(docId) && canMutate()) || (!isTeamReport(docId) && canReadApp());
+      allow write: if !isTeamReport(docId) && canMutate();
     }
 
     match /userMetrics/{userId} {

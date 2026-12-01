@@ -272,4 +272,26 @@ describe('Firestore security rules', () => {
     );
     await assertFails(setDoc(doc(db, 'counters/requestIds'), { sequences: { 2026: 1 } }));
   });
+
+  it('shows the market and department reports to members and admins only, and lets no client write them', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'metrics/markets'), { total: 1, rows: [] });
+      await setDoc(doc(db, 'metrics/departments'), { total: 1, rows: [] });
+      await setDoc(doc(db, 'metrics/app'), { requests: { total: 1 } });
+    });
+    const admin = dbFor('admin-uid', 'admin@example.com');
+    const member = dbFor('member-uid', 'member@example.com');
+    const viewer = dbFor('viewer-uid', 'viewer@example.com');
+
+    for (const id of ['markets', 'departments']) {
+      await assertSucceeds(getDoc(doc(admin, `metrics/${id}`)));
+      await assertSucceeds(getDoc(doc(member, `metrics/${id}`)));
+      await assertFails(getDoc(doc(viewer, `metrics/${id}`)));
+      await assertFails(setDoc(doc(admin, `metrics/${id}`), { total: 99 }));
+      await assertFails(setDoc(doc(member, `metrics/${id}`), { total: 99 }));
+    }
+    await assertSucceeds(getDoc(doc(viewer, 'metrics/app')));
+    await assertSucceeds(setDoc(doc(member, 'metrics/app'), { updatedAt: new Date() }, { merge: true }));
+  });
 });

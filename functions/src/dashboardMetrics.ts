@@ -10,6 +10,7 @@ import { logger } from 'firebase-functions';
 import { getAuth, getDb, admin } from './shared/admin';
 import { APP_ORIGINS } from './shared/cors';
 import { backfillRequestIndex } from './requestIndex';
+import { buildBreakdown, departmentsOf, marketsOf } from './shared/breakdown';
 
 const METRIC_KEYS = ['scoping', 'wip', 'on_hold', 'deferred', 'solved', 'closed'] as const;
 type MetricKey = (typeof METRIC_KEYS)[number];
@@ -242,6 +243,29 @@ export async function recountCategoryMetrics() {
   logger.info('category_metrics_recounted', { total: snap.size, other: byCategory.other.count });
 }
 
+/** Counts by market and by department, by status, from one scan of the requests. */
+export async function recountMarketDepartmentMetrics() {
+  const snap = await getDb()
+    .collection('requests')
+    .select('status', 'request_status', 'countries', 'country', 'department', 'departments')
+    .get();
+  const docs = snap.docs.map((d) => d.data());
+  const markets = buildBreakdown(docs, marketsOf);
+  const departments = buildBreakdown(docs, departmentsOf);
+  const updatedAt = admin.firestore.FieldValue.serverTimestamp();
+
+  const batch = getDb().batch();
+  batch.set(getDb().collection('metrics').doc('markets'), { ...markets, updatedAt });
+  batch.set(getDb().collection('metrics').doc('departments'), { ...departments, updatedAt });
+  await batch.commit();
+
+  logger.info('market_department_metrics_recounted', {
+    total: snap.size,
+    markets: markets.rows.length,
+    departments: departments.rows.length,
+  });
+}
+
 /** Once a day, after the working day in Nairobi. */
 export const recomputeDashboardMetrics = onSchedule(
   {
@@ -255,6 +279,7 @@ export const recomputeDashboardMetrics = onSchedule(
     await backfillRequestIndex();
     await recountRequestMetrics();
     await recountCategoryMetrics();
+    await recountMarketDepartmentMetrics();
   }
 );
 
@@ -294,6 +319,7 @@ export const recomputeMetricsNow = onRequest(
       const indexed = await backfillRequestIndex();
       const result = await recountRequestMetrics();
       await recountCategoryMetrics();
+      await recountMarketDepartmentMetrics();
       res.status(200).json({ ok: true, indexed, ...result });
     } catch (err) {
       const status =
