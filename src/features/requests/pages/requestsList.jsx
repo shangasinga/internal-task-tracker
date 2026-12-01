@@ -307,8 +307,8 @@ function RequestList() {
               className="form-input lg:max-w-xs"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Date created</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-100 pt-4">
+            <span className="w-24 text-xs font-semibold uppercase tracking-wide text-slate-400">Date created</span>
             <CreatedDateControls
               month={createdMonth}
               onMonthChange={setCreatedMonth}

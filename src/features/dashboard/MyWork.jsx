@@ -104,7 +104,7 @@ function MyWork() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search ticket, title, system…"
                 aria-label="Search my requests"
-                className="form-input !pl-10"
+                className="form-input h-9 !py-0 !pl-10 !text-sm"
               />
             </div>
           </div>

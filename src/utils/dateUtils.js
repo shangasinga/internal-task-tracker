@@ -51,8 +51,9 @@ export function currentMonth(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-/** 'YYYY-MM' as e.g. "November 2026", or '' when not a month. */
+/** 'YYYY-MM' as e.g. "November 2026", 'YYYY' as "2026", or '' otherwise. */
 export function monthLabel(month) {
+  if (/^\d{4}$/.test(String(month || ''))) return String(month);
   const match = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
   if (!match) return '';
   return new Date(Number(match[1]), Number(match[2]) - 1, 1).toLocaleDateString(undefined, {

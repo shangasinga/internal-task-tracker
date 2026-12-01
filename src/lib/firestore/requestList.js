@@ -19,11 +19,12 @@ export { searchTerms } from '../searchTerms';
 export const LIST_PAGE_SIZE = PAGE_SIZE;
 const MAX_IN_VALUES = 30;
 
-/** Start and end (exclusive) of a 'YYYY-MM' month in the user's local time, or null. */
+/** Start and end (exclusive) of a 'YYYY-MM' month or a 'YYYY' year in the user's local time, or null. */
 export function monthRange(month) {
-  const match = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  const match = /^(\d{4})(?:-(\d{2}))?$/.exec(String(month || ''));
   if (!match) return null;
   const year = Number(match[1]);
+  if (!match[2]) return { start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1) };
   const index = Number(match[2]) - 1;
   if (index < 0 || index > 11) return null;
   return { start: new Date(year, index, 1), end: new Date(year, index + 1, 1) };

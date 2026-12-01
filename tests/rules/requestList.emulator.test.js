@@ -170,6 +170,8 @@ describe('request list queries against Firestore', () => {
     expect(await countRequestList(october)).toBe(31);
     expect(await countRequestList({ view: 'all', month: '2026-11' })).toBe(29);
     expect(await countRequestList({ view: 'all', month: '2026-12' })).toBe(0);
+    expect(await countRequestList({ view: 'all', month: '2026' })).toBe(60);
+    expect(await countRequestList({ view: 'all', month: '2025' })).toBe(0);
   });
 
   it('sorts oldest first and combines the month with the other filters', async () => {

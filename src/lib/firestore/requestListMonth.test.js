@@ -13,6 +13,13 @@ describe('monthRange', () => {
     expect(monthRange('2026-12').end.getFullYear()).toBe(2027);
   });
 
+  it('covers a whole year when only the year is given', () => {
+    const { start, end } = monthRange('2025');
+    expect([start.getFullYear(), start.getMonth(), start.getDate()]).toEqual([2025, 0, 1]);
+    expect([end.getFullYear(), end.getMonth(), end.getDate()]).toEqual([2026, 0, 1]);
+    expect(monthLabel('2025')).toBe('2025');
+  });
+
   it('ignores anything that is not a month', () => {
     expect(monthRange('')).toBeNull();
     expect(monthRange('2026-13')).toBeNull();
