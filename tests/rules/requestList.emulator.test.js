@@ -32,7 +32,7 @@ function seedRequest(i) {
     description: i === 7 ? 'Automate stock reconciliation for Kenya warehouses' : `Request number ${i + 1}`,
     status: STATUSES[i % STATUSES.length],
     priority: i % 4 === 0 ? 'high' : 'medium',
-    submittedAt: Timestamp.fromMillis(Date.parse('2026-11-01T00:00:00Z') + i * 60000),
+    submittedAt: Timestamp.fromMillis(Date.UTC(2026, 9, 1, 12) + i * DAY),
     slaDueAt: Timestamp.fromMillis(Date.now() + (i % 2 === 0 ? -DAY : DAY)),
     ...(assignee ? { assigned_to: assignee } : {}),
   };
@@ -155,6 +155,49 @@ describe('request list queries against Firestore', () => {
     } finally {
       holder.db = memberDb;
     }
+  });
+
+  it('filters by the month a request was created, with paging and counts', async () => {
+    const october = { view: 'all', month: '2026-10' };
+    const first = await fetchRequestListPage(october, null);
+    expect(first.items).toHaveLength(25);
+    expect(first.items[0].ticketNumber).toBe('REQ-2026-000031');
+    const second = await fetchRequestListPage(october, first.cursor);
+    expect(second.items.map((r) => r.ticketNumber)).toEqual(
+      ['000006', '000005', '000004', '000003', '000002', '000001'].map((n) => `REQ-2026-${n}`)
+    );
+    expect(second.hasMore).toBe(false);
+    expect(await countRequestList(october)).toBe(31);
+    expect(await countRequestList({ view: 'all', month: '2026-11' })).toBe(29);
+    expect(await countRequestList({ view: 'all', month: '2026-12' })).toBe(0);
+  });
+
+  it('sorts oldest first and combines the month with the other filters', async () => {
+    const oldest = await fetchRequestListPage({ view: 'all', sort: 'asc' }, null);
+    expect(oldest.items[0].ticketNumber).toBe('REQ-2026-000001');
+    const next = await fetchRequestListPage({ view: 'all', sort: 'asc' }, oldest.cursor);
+    expect(next.items[0].ticketNumber).toBe('REQ-2026-000026');
+
+    const mineInNovember = await fetchRequestListPage({ view: 'mine', me: ME, month: '2026-11', sort: 'asc' }, null);
+    const novemberMine = Array.from({ length: TOTAL }, (_, i) => i).filter((i) => i >= 31 && i % 3 === 0);
+    expect(mineInNovember.items.map((r) => r.ticketNumber)).toEqual(
+      novemberMine.map((i) => `REQ-2026-${String(i + 1).padStart(6, '0')}`)
+    );
+
+    const solvedByOthersInOctober = { view: 'others', me: ME, teammates: TEAM, status: 'Solved', month: '2026-10' };
+    const solved = await fetchRequestListPage(solvedByOthersInOctober, null);
+    expect(solved.items.length).toBeGreaterThan(0);
+    expect(solved.items.every((r) => r.status === 'Solved' && TEAM.includes(r.assigned_to))).toBe(true);
+
+    const bigTeam = { view: 'others', me: ME, teammates: Array.from({ length: 40 }, (_, i) => `p${i}@example.com`), month: '2026-11' };
+    const others = await fetchRequestListPage(bigTeam, null);
+    expect(others.items.every((r) => TEAM.includes(r.assigned_to))).toBe(true);
+    expect(await countRequestList(bigTeam)).toBe(others.items.length);
+
+    const searched = await fetchRequestListPage({ view: 'all', terms: searchTerms('REQ-2026-000008'), month: '2026-10' }, null);
+    expect(searched.items.map((r) => r.ticketNumber)).toEqual(['REQ-2026-000008']);
+    const wrongMonth = await fetchRequestListPage({ view: 'all', terms: searchTerms('REQ-2026-000008'), month: '2026-11' }, null);
+    expect(wrongMonth.items).toHaveLength(0);
   });
 
   it('counts overdue and paused work for one person', async () => {

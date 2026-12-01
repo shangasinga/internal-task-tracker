@@ -19,11 +19,26 @@ export { searchTerms } from '../searchTerms';
 export const LIST_PAGE_SIZE = PAGE_SIZE;
 const MAX_IN_VALUES = 30;
 
+/** Start and end (exclusive) of a 'YYYY-MM' month in the user's local time, or null. */
+export function monthRange(month) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const index = Number(match[2]) - 1;
+  if (index < 0 || index > 11) return null;
+  return { start: new Date(year, index, 1), end: new Date(year, index + 1, 1) };
+}
+
+function sortDirection(sort) {
+  return sort === 'asc' ? 'asc' : 'desc';
+}
+
 /**
  * Firestore constraints for one list view. Each filter is an exact match on a
  * field the backend keeps normalised, so a page always holds real matches.
+ * The month is a range on submittedAt, the same field the list is ordered by.
  */
-export function listConstraints({ view = 'all', me = '', teammates = [], status = '', priority = '', classification = '', terms = [] }) {
+export function listConstraints({ view = 'all', me = '', teammates = [], status = '', priority = '', classification = '', terms = [], month = '' }) {
   const constraints = [];
   const self = String(me || '').toLowerCase();
   if (view === 'mine') constraints.push(where('assigneeKey', '==', self));
@@ -36,6 +51,8 @@ export function listConstraints({ view = 'all', me = '', teammates = [], status 
   if (priority) constraints.push(where('priorityKey', '==', String(priority).toLowerCase()));
   if (classification === 'project') constraints.push(where('classKey', '==', 'project'));
   if (terms[0]) constraints.push(where('searchKeywords', 'array-contains', terms[0]));
+  const range = monthRange(month);
+  if (range) constraints.push(where('submittedAt', '>=', range.start), where('submittedAt', '<', range.end));
   return constraints;
 }
 
@@ -77,10 +94,23 @@ function haystack(row) {
     .toLowerCase();
 }
 
+function createdMillis(row) {
+  const value = row.submittedAt || row.createdAt || row.timestamp;
+  if (value?.toMillis) return value.toMillis();
+  const parsed = value instanceof Date ? value.getTime() : Date.parse(String(value || ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /** Browser-side filtering used only while a Firestore index is still building. */
-export function filterRowsLocally(rows, { view = 'all', me = '', status = '', priority = '', classification = '', terms = [] }) {
+export function filterRowsLocally(rows, { view = 'all', me = '', status = '', priority = '', classification = '', terms = [], month = '', sort = 'desc' }) {
   const self = String(me || '').toLowerCase();
+  const range = monthRange(month);
+  const direction = sortDirection(sort) === 'asc' ? 1 : -1;
   return rows.filter((row) => {
+    if (range) {
+      const created = createdMillis(row);
+      if (created < range.start.getTime() || created >= range.end.getTime()) return false;
+    }
     const assignee = assigneeEmail(row.assigned_to || row.assignedTo || row.assignment).toLowerCase();
     if (view === 'mine' && assignee !== self) return false;
     if (view === 'others' && !isHandledByOthers(row, self)) return false;
@@ -95,7 +125,7 @@ export function filterRowsLocally(rows, { view = 'all', me = '', status = '', pr
       if (!terms.every((term) => text.includes(term))) return false;
     }
     return true;
-  });
+  }).sort((a, b) => direction * (createdMillis(a) - createdMillis(b)));
 }
 
 /**
@@ -105,7 +135,7 @@ export function filterRowsLocally(rows, { view = 'all', me = '', status = '', pr
 export async function fetchRequestListPage(filters, cursor = null) {
   if (typeof cursor !== 'number') {
     try {
-      const constraints = [...listConstraints(filters), orderBy('submittedAt', 'desc')];
+      const constraints = [...listConstraints(filters), orderBy('submittedAt', sortDirection(filters.sort))];
       if (cursor) constraints.push(startAfter(cursor));
       constraints.push(limit(LIST_PAGE_SIZE + 1));
       const snap = await getDocs(query(collection(db, 'requests'), ...constraints));

@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../hooks/AuthContext';
 import { getRequestStatus, getRequestPriority, getRequestDueDate } from '../../utils/requestUtils';
-import { isOverdue } from '../../utils/dateUtils';
+import { isOverdue, monthLabel } from '../../utils/dateUtils';
+import CreatedDateControls from '../../components/shared/CreatedDateControls';
 import { normalizeRequestStatus } from '../../constants/taskConstants';
 import SkeletonTable from '../../components/SkeletonTable';
 import EmptyState from '../../components/EmptyState';
@@ -35,8 +36,14 @@ function MyWork() {
   const [panelSection, setPanelSection] = useState('overview');
 
   const [search, setSearch] = useState('');
+  const [createdMonth, setCreatedMonth] = useState('');
+  const [sortOrder, setSortOrder] = useState('desc');
   const debouncedSearch = useDebounced(search, 300);
-  const filters = useMemo(() => ({ view: 'mine', me, terms: searchTerms(debouncedSearch) }), [me, debouncedSearch]);
+  const filters = useMemo(
+    () => ({ view: 'mine', me, terms: searchTerms(debouncedSearch), month: createdMonth, sort: sortOrder }),
+    [me, debouncedSearch, createdMonth, sortOrder]
+  );
+  const filtered = Boolean(debouncedSearch || createdMonth);
   const list = usePagedRequests(filters, { enabled: Boolean(me) });
   const health = useQuery({
     queryKey: ['requestCount', 'health', me],
@@ -78,17 +85,28 @@ function MyWork() {
 
       <div className="card overflow-hidden">
         <div className="table-toolbar flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
-          <div className="relative w-full sm:max-w-xs">
-            <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ticket, title, system…"
-              aria-label="Search my requests"
-              className="form-input !pl-10"
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
+            {createdMonth && <p className="text-xs text-slate-500">Created in {monthLabel(createdMonth)}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <CreatedDateControls
+              month={createdMonth}
+              onMonthChange={setCreatedMonth}
+              sort={sortOrder}
+              onSortChange={setSortOrder}
             />
+            <div className="relative w-full sm:w-64">
+              <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search ticket, title, system…"
+                aria-label="Search my requests"
+                className="form-input !pl-10"
+              />
+            </div>
           </div>
         </div>
         {list.error && <p role="alert" className="alert-error m-4">Your requests could not be loaded. Refresh to try again.</p>}
@@ -96,8 +114,12 @@ function MyWork() {
           <div className="p-6"><SkeletonTable rows={4} cols={5} /></div>
         ) : list.rows.length === 0 ? (
           <EmptyState
-            title={debouncedSearch ? 'No matches' : 'Nothing assigned'}
-            description={debouncedSearch ? 'Try a ticket number or a different word.' : 'Requests assigned to you will appear here.'}
+            title={filtered ? 'No matches' : 'Nothing assigned'}
+            description={
+              filtered
+                ? 'Try another month, a ticket number, or a different word.'
+                : 'Requests assigned to you will appear here.'
+            }
           />
         ) : (
           <div className="overflow-x-auto">

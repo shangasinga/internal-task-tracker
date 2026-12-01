@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "../../../constants/catalog";
 import SkeletonTable from "../../../components/SkeletonTable";
 import EmptyState from "../../../components/EmptyState";
 import { assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate } from "../../../utils/requestUtils";
-import { parseRequestDate, isOverdue } from "../../../utils/dateUtils";
+import { parseRequestDate, isOverdue, monthLabel } from "../../../utils/dateUtils";
 import PageHeader from "../../../components/shared/PageHeader";
 import MetricCard from "../../../components/shared/MetricCard";
 import StatusBadge from "../../../components/shared/StatusBadge";
@@ -21,6 +21,7 @@ import { fetchRequestListPage, searchTerms } from "../../../lib/firestore/reques
 import { useTeamUsers } from "../../../hooks/useTeamUsers";
 import { useDebounced } from "../../../hooks/useDebounced";
 import TablePagination from "../../../components/shared/TablePagination";
+import CreatedDateControls from "../../../components/shared/CreatedDateControls";
 
 function requestCode(row, length) {
   return displayText(row?.row_id || row?.ticketNumber || row?.id).slice(0, length);
@@ -90,6 +91,8 @@ function RequestList() {
 
   const [ viewMode, setViewMode ] = useState('all')
   const [ priorityFilter, setPriorityFilter ] = useState('All')
+  const [ createdMonth, setCreatedMonth ] = useState('')
+  const [ sortOrder, setSortOrder ] = useState('desc')
   const debouncedSearch = useDebounced(searchItem, 300)
   const me = (currentUser?.email || '').toLowerCase()
 
@@ -108,7 +111,9 @@ function RequestList() {
     priority: priorityFilter === 'All' ? '' : priorityFilter.toLowerCase(),
     classification: classificationFilter === 'project' ? 'project' : '',
     terms: searchTerms(debouncedSearch),
-  }), [viewMode, me, teamEmails, selected, priorityFilter, classificationFilter, debouncedSearch])
+    month: createdMonth,
+    sort: sortOrder,
+  }), [viewMode, me, teamEmails, selected, priorityFilter, classificationFilter, debouncedSearch, createdMonth, sortOrder])
 
   const list = usePagedRequests(filters, { enabled: Boolean(me) && teamReady })
   const { data: metrics, isLoading: metricsLoading } = useAppMetrics()
@@ -204,6 +209,8 @@ function RequestList() {
   const clearFilters = () => {
     setSelected('All');
     setPriorityFilter('All');
+    setCreatedMonth('');
+    setSortOrder('desc');
     onSearchChange('');
     setViewMode('all');
   };
@@ -300,6 +307,15 @@ function RequestList() {
               className="form-input lg:max-w-xs"
             />
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Date created</span>
+            <CreatedDateControls
+              month={createdMonth}
+              onMonthChange={setCreatedMonth}
+              sort={sortOrder}
+              onSortChange={setSortOrder}
+            />
+          </div>
         </div>
 
         <div className="card overflow-hidden">
@@ -307,7 +323,8 @@ function RequestList() {
             <div>
               <h2 className="text-base font-semibold text-slate-900">Task queue</h2>
               <p className="text-xs text-slate-500">
-                {list.total != null ? `${list.total} matching` : 'Counting…'} · click a row to open the side panel
+                {list.total != null ? `${list.total} matching` : 'Counting…'}
+                {createdMonth ? ` · created in ${monthLabel(createdMonth)}` : ''} · click a row to open the side panel
                 {list.fetching && !list.loading ? ' · updating…' : ''}
               </p>
             </div>

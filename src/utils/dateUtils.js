@@ -46,3 +46,18 @@ export const parseRequestDate = (value) => {
   return null;
 };
 
+/** This month as 'YYYY-MM' in local time. */
+export function currentMonth(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 'YYYY-MM' as e.g. "November 2026", or '' when not a month. */
+export function monthLabel(month) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  if (!match) return '';
+  return new Date(Number(match[1]), Number(match[2]) - 1, 1).toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
