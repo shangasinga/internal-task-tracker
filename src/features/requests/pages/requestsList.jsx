@@ -22,6 +22,9 @@ import { useTeamUsers } from "../../../hooks/useTeamUsers";
 import { useDebounced } from "../../../hooks/useDebounced";
 import TablePagination from "../../../components/shared/TablePagination";
 import CreatedDateControls from "../../../components/shared/CreatedDateControls";
+import ModalAlert from "../../../components/shared/ModalAlert";
+import BulkActionBar from "../components/requestsListComponents/BulkActionBar";
+import { usePermissions } from "../../../hooks/usePermissions";
 
 function requestCode(row, length) {
   return displayText(row?.row_id || row?.ticketNumber || row?.id).slice(0, length);
@@ -116,6 +119,38 @@ function RequestList() {
   }), [viewMode, me, teamEmails, selected, priorityFilter, classificationFilter, debouncedSearch, createdMonth, sortOrder])
 
   const list = usePagedRequests(filters, { enabled: Boolean(me) && teamReady })
+  const { canAssignTasks } = usePermissions()
+  const [ selectedIds, setSelectedIds ] = useState(() => new Set())
+  const [ bulkMessage, setBulkMessage ] = useState(null)
+  const selectedRows = list.rows.filter((row) => selectedIds.has(row.id))
+  const allOnPageSelected = list.rows.length > 0 && selectedRows.length === list.rows.length
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const visible = new Set(list.rows.map((row) => row.id))
+      const kept = [...prev].filter((id) => visible.has(id))
+      return kept.length === prev.size ? prev : new Set(kept)
+    })
+  }, [list.rows])
+
+  const toggleRow = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const togglePage = () => {
+    setSelectedIds(allOnPageSelected ? new Set() : new Set(list.rows.map((row) => row.id)))
+  }
+
+  const handleBulkDone = (summary, result) => {
+    setBulkMessage({ type: result.failed.length ? 'error' : 'success', text: summary })
+    setSelectedIds(new Set())
+    list.refresh()
+  }
   const { data: metrics, isLoading: metricsLoading } = useAppMetrics()
   const counts = metrics?.requests || {}
 
@@ -332,10 +367,34 @@ function RequestList() {
           {list.error && (
             <p role="alert" className="alert-error m-4">Requests could not be loaded. Refresh to try again.</p>
           )}
+          {bulkMessage && (
+            <div className="relative px-4 pt-4">
+              <ModalAlert type={bulkMessage.type} message={bulkMessage.text} />
+              <button
+                type="button"
+                onClick={() => setBulkMessage(null)}
+                className="absolute right-6 top-6 text-xs font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="data-table text-sm">
               <thead>
                 <tr>
+                  {canAssignTasks && (
+                    <th className="w-10">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-slate-300 accent-amber-600"
+                        checked={allOnPageSelected}
+                        onChange={togglePage}
+                        disabled={!list.rows.length}
+                        aria-label="Select all requests on this page"
+                      />
+                    </th>
+                  )}
                   <th>ID</th>
                   <th>Title</th>
                   <th>Assignee</th>
@@ -348,13 +407,13 @@ function RequestList() {
               <tbody>
               {list.loading ? (
                 <tr>
-                  <td colSpan={7} className="!p-0">
+                  <td colSpan={canAssignTasks ? 8 : 7} className="!p-0">
                     <div className="p-6"><SkeletonTable rows={5} cols={6} /></div>
                   </td>
                 </tr>
               ) : list.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="!p-0">
+                  <td colSpan={canAssignTasks ? 8 : 7} className="!p-0">
                     <EmptyState
                       title="No tasks found"
                       description="Try adjusting filters, or clear search to see the full queue."
@@ -383,9 +442,20 @@ function RequestList() {
                 return (
                     <tr
                       key={row.id}
-                      className="cursor-pointer"
+                      className={`cursor-pointer ${selectedIds.has(row.id) ? 'bg-amber-50/60' : ''}`}
                       onClick={() => openPanel(row, 'overview')}
                     >
+                      {canAssignTasks && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded border-slate-300 accent-amber-600"
+                            checked={selectedIds.has(row.id)}
+                            onChange={() => toggleRow(row.id)}
+                            aria-label={`Select ${requestCode(row, 15) || 'request'}`}
+                          />
+                        </td>
+                      )}
                       <td className="whitespace-nowrap font-mono text-xs text-slate-500">
                         {requestCode(row, 15) || '—'}
                       </td>
@@ -439,6 +509,15 @@ function RequestList() {
           <TablePagination pager={list} noun="requests" />
         </div>
       </div>
+
+      {canAssignTasks && (
+        <BulkActionBar
+          rows={selectedRows}
+          actor={me}
+          onDone={handleBulkDone}
+          onClear={() => setSelectedIds(new Set())}
+        />
+      )}
 
       {panelOpen && selectedRow && (
         <SectionErrorBoundary label="This request" resetKey={selectedRow.id}>

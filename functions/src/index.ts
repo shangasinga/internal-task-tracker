@@ -104,3 +104,4 @@ export {
 export { cloudinarySign, cloudinaryDelete } from './cloudinary';
 export { onRequestMetrics, recomputeDashboardMetrics, recomputeMetricsNow } from './dashboardMetrics';
 export { onRequestIndex } from './requestIndex';
+export { requestStatus } from './requestStatus';

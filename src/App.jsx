@@ -10,6 +10,7 @@ import Unauthorized from './features/auth/components/Unauthorized';
 import RoleProtectedRoutes from './features/auth/services/roleProtectedRoute';
 import TaskList from './features/requests/pages/requestsList';
 import ProjectsView from './features/requests/pages/ProjectsView';
+import RequestStatusPage from './features/status/RequestStatusPage';
 import { ROLES } from './constants/roles';
 
 /**
@@ -22,6 +23,7 @@ function App() {
       <Route path="login" element={<Login />} />
       <Route path="unauthorized" element={<Unauthorized />} />
       <Route path="account-disabled" element={<AccountDisabledRoute />} />
+      <Route path="status/:token" element={<RequestStatusPage />} />
 
       <Route
         path="/"

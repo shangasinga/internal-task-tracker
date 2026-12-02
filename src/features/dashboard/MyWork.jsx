@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../hooks/AuthContext';
 import { getRequestStatus, getRequestPriority, getRequestDueDate } from '../../utils/requestUtils';
-import { isOverdue, monthLabel } from '../../utils/dateUtils';
+import { monthLabel } from '../../utils/dateUtils';
 import CreatedDateControls from '../../components/shared/CreatedDateControls';
-import { normalizeRequestStatus } from '../../constants/taskConstants';
+import { groupByUrgency } from './myWorkGroups';
 import SkeletonTable from '../../components/SkeletonTable';
 import EmptyState from '../../components/EmptyState';
 import PageHeader from '../../components/shared/PageHeader';
@@ -45,6 +45,7 @@ function MyWork() {
   );
   const filtered = Boolean(debouncedSearch || createdMonth);
   const list = usePagedRequests(filters, { enabled: Boolean(me) });
+  const groups = useMemo(() => groupByUrgency(list.rows), [list.rows]);
   const health = useQuery({
     queryKey: ['requestCount', 'health', me],
     queryFn: () => countAssigneeHealth(me),
@@ -75,7 +76,7 @@ function MyWork() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="My work" subtitle="Requests assigned to you, newest first." />
+      <PageHeader title="My work" subtitle="Requests assigned to you, grouped by what needs attention first." />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <MetricCard label="My requests" value={list.total ?? '—'} icon={DocumentTextIcon} accent="sun" loading={list.total == null} />
@@ -87,7 +88,10 @@ function MyWork() {
         <div className="table-toolbar flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
-            {createdMonth && <p className="text-xs text-slate-500">Created in {monthLabel(createdMonth)}</p>}
+            <p className="text-xs text-slate-500">
+              {createdMonth ? `Created in ${monthLabel(createdMonth)}` : 'Grouped by due date'}
+              {list.total > list.rows.length ? ' · groups cover this page' : ''}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <CreatedDateControls
@@ -133,18 +137,17 @@ function MyWork() {
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
-                {list.rows.map((row) => {
+              {groups.map((group) => (
+              <tbody key={group.id}>
+                <tr className="bg-slate-50/70">
+                  <th colSpan={5} scope="rowgroup" className={`!py-2 text-left text-xs font-semibold ${group.tone}`}>
+                    {group.label} <span className="font-normal text-slate-400">· {group.rows.length}</span>
+                  </th>
+                </tr>
+                {group.rows.map((row) => {
                   const title = displayText(row.title || row.improvement_description || row.description) || row.ticketNumber || row.id;
                   const due = getRequestDueDate(row);
-                  const s = normalizeRequestStatus(row.status);
-                  const overdue =
-                    due &&
-                    isOverdue(due) &&
-                    s !== 'solved' &&
-                    s !== 'on_hold' &&
-                    s !== 'deferred' &&
-                    s !== 'closed';
+                  const overdue = group.id === 'overdue';
                   return (
                     <tr
                       key={row.id}
@@ -161,7 +164,7 @@ function MyWork() {
                       <td><span className="badge-priority capitalize">{getRequestPriority(row)}</span></td>
                       <td>
                         <span className={overdue ? 'text-red-600 font-semibold text-xs' : 'text-slate-600 text-xs'}>
-                          {overdue ? 'Overdue' : due ? String(due).slice(0, 10) : '—'}
+                          {overdue ? `Overdue · ${due}` : due || '—'}
                         </span>
                       </td>
                       <td className="text-right" onClick={(e) => e.stopPropagation()}>
@@ -176,6 +179,7 @@ function MyWork() {
                   );
                 })}
               </tbody>
+              ))}
             </table>
           </div>
         )}

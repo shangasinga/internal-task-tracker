@@ -158,6 +158,16 @@ describe('Firestore security rules', () => {
       setDoc(doc(db, 'metrics/user_member_example_com'), { totalAssigned: 1 }, { merge: true })
     );
   });
+  it('keeps the requester status token out of reach of every client', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'requests/REQ-2026-000001'), { statusToken: 'a'.repeat(32) }, { merge: true });
+    });
+    const admin = dbFor('admin-uid', 'admin@example.com');
+    const ref = doc(admin, 'requests/REQ-2026-000001');
+    await assertFails(updateDoc(ref, { statusToken: 'b'.repeat(32) }));
+    await assertSucceeds(setDoc(ref, { categoryTag: 'sales' }, { merge: true }));
+  });
+
   it('lets an active viewer read and blocks mutation', async () => {
     const db = dbFor('viewer-uid', 'viewer@example.com');
     await assertSucceeds(getDoc(doc(db, 'requests/REQ-2026-000001')));

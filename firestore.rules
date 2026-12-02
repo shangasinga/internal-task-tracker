@@ -131,7 +131,7 @@ service cloud.firestore {
       allow create: if false; // Cloud Functions / Admin SDK only (Phase 4)
       allow update: if canMutate()
         && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['ticketNumber', 'sourceResponseId', 'schemaVersion'])
+            .hasAny(['ticketNumber', 'sourceResponseId', 'schemaVersion', 'statusToken'])
         && validParticipantsShape();
       allow delete: if isAdmin();
 

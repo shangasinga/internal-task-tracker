@@ -1,5 +1,6 @@
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebaseConfig';
+import { statusLinkFor } from './statusLink';
 
 export const ZAPIER_EVENT_TYPES = [
   'task_created',
@@ -183,6 +184,7 @@ export function buildStatusZapierPayload({
     to_status: status,
     assigned_to: row.assigned_to || row.assignedTo || '',
     participants: (Array.isArray(row.participants) ? row.participants : []).join(', '),
+    status_link: statusLinkFor(row),
     event: 'task_status_changed',
   });
 }

@@ -157,6 +157,8 @@ export function normalizeIntakeDoc(id, data = {}, sourceCollection = 'tasks') {
       : '',
     categoryName: displayText(data.categoryName || ''),
     implementationDocumentation: data.implementationDocumentation || null,
+    solvedAt: toDate(data.solvedAt),
+    statusToken: typeof data.statusToken === 'string' ? data.statusToken : '',
   };
 }
 

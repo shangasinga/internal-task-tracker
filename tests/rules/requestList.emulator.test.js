@@ -18,6 +18,7 @@ const { fetchRequestListPage, countRequestList, countAssigneeHealth, searchTerms
   '../../src/lib/firestore/requestList'
 );
 const { fetchUserAuditLogPage, countUserAuditLogs } = await import('../../src/lib/userService');
+const { fetchSimilarSolved } = await import('../../src/lib/firestore/similarRequests');
 
 const ME = 'me@example.com';
 const ADMIN = 'admin@example.com';
@@ -209,5 +210,33 @@ describe('request list queries against Firestore', () => {
     expect(health.overdue).toBe(
       mine.filter((r) => ['scoping', 'wip'].includes(r.statusKey) && r.slaDueAt.toMillis() < Date.now()).length
     );
+  });
+
+  it('finds solved requests that look like an open one, best match first', async () => {
+    const solved = (ticket, description, links = []) => {
+      const data = {
+        ticketNumber: ticket,
+        description,
+        status: 'solved',
+        assigned_to: TEAM[0],
+        submittedAt: Timestamp.fromMillis(Date.UTC(2025, 5, 1)),
+        implementationDocumentation: { additionalTools: [{ tool: 'other', customSoftwareName: 'Sheet', links }] },
+      };
+      return { ...data, ...requestIndexFields(data) };
+    };
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      const rows = [
+        solved('REQ-2025-000001', 'Stock reconciliation report for Nigeria warehouses', [{ label: 'Recon sheet', url: 'https://docs.google.com/recon' }]),
+        solved('REQ-2025-000002', 'Monthly stock count'),
+        solved('REQ-2025-000003', 'Payroll export'),
+      ];
+      for (const row of rows) await setDoc(doc(db, `requests/${row.ticketNumber}`), row);
+    });
+    const open = { id: 'REQ-2026-000008', title: 'Automate stock reconciliation', description: 'Automate stock reconciliation for Kenya warehouses' };
+    const similar = await fetchSimilarSolved(open);
+    expect(similar.map((r) => r.ticketNumber)).toEqual(['REQ-2025-000001', 'REQ-2025-000002']);
+    expect(similar[0].links).toEqual([{ label: 'Recon sheet', url: 'https://docs.google.com/recon' }]);
+    expect(similar[0].solver).toBe(TEAM[0]);
   });
 });

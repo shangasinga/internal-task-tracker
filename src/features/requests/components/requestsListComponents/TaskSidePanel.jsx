@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import {
   ClipboardDocumentListIcon,
   EnvelopeIcon,
+  LinkIcon,
 } from '@heroicons/react/24/outline';
+import { statusLinkFor } from '../../../../lib/statusLink';
 import SidePanel from '../../../../components/shared/SidePanel';
 import StatusBadge from '../../../../components/shared/StatusBadge';
 import WorkflowStatusPicker from '../../../../components/shared/WorkflowStatusPicker';
@@ -41,6 +43,7 @@ import ParticipantPicker from './ParticipantPicker';
 import ImplementationDocumentationForm from './ImplementationDocumentationForm';
 import ImplementationDocumentationView from './ImplementationDocumentationView';
 import RequestInquiries from './RequestInquiries';
+import SimilarSolvedRequests from './SimilarSolvedRequests';
 import { fetchRequestCategories } from '../../../../lib/requestCategories';
 import { UNCATEGORIZED_LABEL } from '../../../../lib/categoryTag';
 import { displayText } from '../../../../utils/displayText';
@@ -460,6 +463,17 @@ export default function TaskSidePanel({
     { id: 'activity', label: 'Activity' },
   ];
 
+  const requesterLink = statusLinkFor(row);
+  const handleCopyStatusLink = async () => {
+    setError('');
+    try {
+      await navigator.clipboard.writeText(requesterLink);
+      setSuccess('Requester link copied. Paste it into your email so they can follow progress.');
+    } catch {
+      setError(`Copy did not work. The link is ${requesterLink}`);
+    }
+  };
+
   const pauseReason = row.onHoldReason || row.deferralReason || (currentStatus === 'on_hold' || currentStatus === 'deferred' ? row.observation : '');
   const visibleActivity = Array.isArray(activity) ? activity.slice(0, activityLimit) : [];
 
@@ -507,6 +521,16 @@ export default function TaskSidePanel({
         {row.classification === 'project' && (
           <span className="badge bg-amber-50 text-amber-800 ring-1 ring-amber-200">Project</span>
         )}
+        <button
+          type="button"
+          onClick={handleCopyStatusLink}
+          disabled={!requesterLink}
+          title={requesterLink ? 'A private page where the requester can follow progress' : 'The link is being prepared. Refresh in a minute.'}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-amber-300 disabled:opacity-50"
+        >
+          <LinkIcon className="h-3.5 w-3.5" />
+          Copy requester link
+        </button>
       </div>
 
       <SegmentedTabs tabs={tabs} active={section} onChange={setSection} />
@@ -523,15 +547,7 @@ export default function TaskSidePanel({
                 {displayText(row.description || row.improvement_description) || '—'}
               </p>
             </section>
-            <section className="rounded-xl border border-slate-200 bg-white p-4">
-              <h3 className="text-sm font-semibold text-slate-800">Similar solved work</h3>
-              <p className="mt-1 text-sm text-slate-500 leading-relaxed">
-                When a request is created, a short note can list solved requests that look similar and the links already saved on them.
-              </p>
-              <p className="mt-3 text-sm text-slate-600 rounded-lg bg-slate-50 border border-slate-100 px-3 py-3">
-                No suggestion yet.
-              </p>
-            </section>
+            <SimilarSolvedRequests row={row} nameOf={participantName} />
             <div className="grid grid-cols-2 gap-4">
               <DetailField label="Assigned to" value={row.assignedTo || row.assigned_to || 'Unassigned'} />
               <DetailField

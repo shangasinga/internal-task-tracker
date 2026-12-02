@@ -18,6 +18,10 @@ export default defineConfig({
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     },
+    // The status API is a Hosting rewrite in production; send local calls to the live site.
+    proxy: {
+      '/api': { target: 'https://bms-task-mgt.web.app', changeOrigin: true },
+    },
   },
   preview: {
     headers: {
