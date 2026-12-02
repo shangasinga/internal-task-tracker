@@ -1,18 +1,16 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../../hooks/AuthContext";
 import TaskSidePanel from "../components/requestsListComponents/TaskSidePanel";
-import { TASK_STATUSES } from "../../../constants/catalog";
 import SkeletonTable from "../../../components/SkeletonTable";
 import EmptyState from "../../../components/EmptyState";
-import { assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate } from "../../../utils/requestUtils";
+import { assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate, requesterOf } from "../../../utils/requestUtils";
 import { parseRequestDate, isOverdue, monthLabel } from "../../../utils/dateUtils";
 import PageHeader from "../../../components/shared/PageHeader";
-import MetricCard from "../../../components/shared/MetricCard";
 import StatusBadge from "../../../components/shared/StatusBadge";
 import SegmentedTabs from "../../../components/shared/SegmentedTabs";
 import { TableActionsMenu } from "../../../components/shared/TableRowActions";
-import { DocumentTextIcon, FunnelIcon } from "@heroicons/react/24/outline";
+import StatusFilterCards from "../components/StatusFilterCards";
 import { displayText } from "../../../utils/displayText";
 import SectionErrorBoundary from "../../../components/shared/SectionErrorBoundary";
 import { usePagedRequests } from "../../../hooks/usePagedRequests";
@@ -25,6 +23,13 @@ import CreatedDateControls from "../../../components/shared/CreatedDateControls"
 import ModalAlert from "../../../components/shared/ModalAlert";
 import BulkActionBar from "../components/requestsListComponents/BulkActionBar";
 import { usePermissions } from "../../../hooks/usePermissions";
+
+const STATUS_LABEL = {
+  scoping: 'Scoping',
+  wip: 'WIP',
+  on_hold: 'On Hold',
+  solved: 'Solved',
+};
 
 function requestCode(row, length) {
   return displayText(row?.row_id || row?.ticketNumber || row?.id).slice(0, length);
@@ -75,23 +80,17 @@ const ACTION_LABELS = {
   inquire: "Add inquiry",
 };
 
-const FILTERS = ["All", ...TASK_STATUSES.map((s) => s.label)];
-
 function RequestList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [ openRow, setOpenRow ] = useState(null);
-  const [ open, setOpen ] = useState(false);
   const [ panelOpen, setPanelOpen ] = useState(false);
   const [ panelSection, setPanelSection ] = useState('overview');
-  const [ selected, setSelected ] = useState("All");
+  const [ selected, setSelected ] = useState('');
   const [ selectedRow, setSelectedRow ] = useState(null)
   const [ searchItem, setSearchItem ] = useState(searchParams.get('q') || '')
   const [ exporting, setExporting ] = useState(false)
   const classificationFilter = searchParams.get('classification') || ''
   const { currentUser } = useAuth()
-  const menuRef = useRef(null);
-  const buttonRef = useRef(null);
-
   const [ viewMode, setViewMode ] = useState('all')
   const [ priorityFilter, setPriorityFilter ] = useState('All')
   const [ createdMonth, setCreatedMonth ] = useState('')
@@ -110,7 +109,7 @@ function RequestList() {
     view: viewMode,
     me,
     teammates: viewMode === 'others' ? [...teamEmails].sort() : [],
-    status: selected === 'All' ? '' : selected,
+    status: selected,
     priority: priorityFilter === 'All' ? '' : priorityFilter.toLowerCase(),
     classification: classificationFilter === 'project' ? 'project' : '',
     terms: searchTerms(debouncedSearch),
@@ -154,14 +153,6 @@ function RequestList() {
   const { data: metrics, isLoading: metricsLoading } = useAppMetrics()
   const counts = metrics?.requests || {}
 
-  const statCards = [
-    { label: 'Scoping', value: counts.scoping },
-    { label: 'WIP', value: counts.wip },
-    { label: 'On Hold', value: counts.on_hold },
-    { label: 'Deferred', value: counts.deferred },
-    { label: 'Solved', value: counts.solved },
-  ]
-
   useEffect(() => {
     const q = searchParams.get('q');
     if (q != null && q !== searchItem) setSearchItem(q);
@@ -176,29 +167,14 @@ function RequestList() {
     Object.entries(ACTION_LABELS).find(([, v]) => v === label)?.[0];
 
   useEffect(() => {
-    function onDocClick(e) {
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(e.target) &&
-        buttonRef.current &&
-        !buttonRef.current.contains(e.target)
-      ) {
-        setOpen(false);
-      }
-    }
     function onEsc(e) {
       if (e.key === "Escape") {
-        setOpen(false);
         setOpenRow(null);
         setPanelOpen(false);
       }
     }
-    document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onEsc);
-    };
+    return () => document.removeEventListener("keydown", onEsc);
   }, []);
 
   const openPanel = (row, section = 'overview') => {
@@ -216,11 +192,6 @@ function RequestList() {
     else if (id === "status" || action === "update request status") openPanel(row, 'workflow');
     else if (id === "detail" || action === "request detail") openPanel(row, 'overview');
   };
-
-  function handleSelect(value) {
-    setSelected(value);
-    setOpen(false);
-  }
 
   const onSearchChange = (value) => {
     setSearchItem(value);
@@ -242,7 +213,7 @@ function RequestList() {
   };
 
   const clearFilters = () => {
-    setSelected('All');
+    setSelected('');
     setPriorityFilter('All');
     setCreatedMonth('');
     setSortOrder('desc');
@@ -260,25 +231,12 @@ function RequestList() {
             : `Welcome back, ${currentUser?.displayName?.split(' ')[0] || currentUser?.email?.split('@')[0] || 'there'}. Triage automation requests.`
         }
         actionLabel={exporting ? 'Exporting…' : 'Export CSV'}
-        onAction={exporting ? undefined : handleExport}
+        onAction={handleExport}
+        actionLoading={exporting}
       />
       <div className="space-y-6">
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          <MetricCard label="All requests" value={counts.total ?? '—'} icon={DocumentTextIcon} accent="sun" loading={metricsLoading} />
-          {statCards.map((card) => (
-            <MetricCard
-              key={card.label}
-              label={card.label}
-              value={card.value ?? 0}
-              subtitle={counts.total ? `${((Number(card.value || 0) / counts.total) * 100).toFixed(1)}%` : undefined}
-              accent="slate"
-              loading={metricsLoading}
-            />
-          ))}
-        </div>
-
         <div className="card p-4 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <SegmentedTabs
               tabs={[
                 { id: 'all', label: 'All tasks' },
@@ -288,68 +246,50 @@ function RequestList() {
               active={viewMode}
               onChange={setViewMode}
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <button
-                  ref={buttonRef}
-                  onClick={() => setOpen((v) => !v)}
-                  className="btn-secondary py-2 gap-2"
-                >
-                  <FunnelIcon className="h-4 w-4 text-amber-600" />
-                  Status: {selected}
-                </button>
-                <div
-                  ref={menuRef}
-                  className={`absolute left-0 mt-2 w-48 rounded-xl bg-white border border-slate-200 shadow-lg z-50 py-1 ${
-                    open ? 'block' : 'hidden'
-                  }`}
-                >
-                  {FILTERS.map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => handleSelect(f)}
-                      className={`w-full text-left px-3 py-2 text-sm ${
-                        selected === f ? 'bg-amber-50 text-amber-900 font-semibold' : 'text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {['All', 'Critical', 'High', 'Medium', 'Low'].map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPriorityFilter(p)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
-                    priorityFilter === p
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-600 border-slate-200 hover:border-amber-300'
-                  }`}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
             <input
               type="search"
               value={searchItem}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search ticket, title, system, person…"
               aria-label="Search requests"
-              className="form-input lg:max-w-xs"
+              className="form-input sm:max-w-xs"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-100 pt-4">
-            <span className="w-24 text-xs font-semibold uppercase tracking-wide text-slate-400">Date created</span>
-            <CreatedDateControls
-              month={createdMonth}
-              onMonthChange={setCreatedMonth}
-              sort={sortOrder}
-              onSortChange={setSortOrder}
+          <div className="flex items-center gap-3 border-t border-slate-100 pt-4">
+            <StatusFilterCards
+              counts={counts}
+              loading={metricsLoading}
+              selected={selected}
+              onSelect={setSelected}
             />
+            <span className="h-5 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+            <div role="group" aria-label="Filter by priority" className="inline-flex shrink-0 items-center gap-1.5">
+                {['All', 'Critical', 'High', 'Medium', 'Low'].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPriorityFilter(p)}
+                    aria-pressed={priorityFilter === p}
+                    className={`inline-flex h-9 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                      priorityFilter === p
+                        ? 'border-slate-800 bg-slate-800 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+            </div>
+            <span className="h-5 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+            <div className="inline-flex shrink-0 items-center gap-2">
+              <CreatedDateControls
+                month={createdMonth}
+                onMonthChange={setCreatedMonth}
+                sort={sortOrder}
+                onSortChange={setSortOrder}
+                dense
+              />
+            </div>
           </div>
         </div>
 
@@ -358,6 +298,8 @@ function RequestList() {
             <div>
               <h2 className="text-base font-semibold text-slate-900">Task queue</h2>
               <p className="text-xs text-slate-500">
+                {STATUS_LABEL[selected] || 'All statuses'}
+                {' · '}
                 {list.total != null ? `${list.total} matching` : 'Counting…'}
                 {createdMonth ? ` · created in ${monthLabel(createdMonth)}` : ''} · click a row to open the side panel
                 {list.fetching && !list.loading ? ' · updating…' : ''}
@@ -397,6 +339,7 @@ function RequestList() {
                   )}
                   <th>ID</th>
                   <th>Title</th>
+                  <th>Requester</th>
                   <th>Assignee</th>
                   <th>Status</th>
                   <th>Priority</th>
@@ -407,13 +350,13 @@ function RequestList() {
               <tbody>
               {list.loading ? (
                 <tr>
-                  <td colSpan={canAssignTasks ? 8 : 7} className="!p-0">
+                  <td colSpan={canAssignTasks ? 9 : 8} className="!p-0">
                     <div className="p-6"><SkeletonTable rows={5} cols={6} /></div>
                   </td>
                 </tr>
               ) : list.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={canAssignTasks ? 8 : 7} className="!p-0">
+                  <td colSpan={canAssignTasks ? 9 : 8} className="!p-0">
                     <EmptyState
                       title="No tasks found"
                       description="Try adjusting filters, or clear search to see the full queue."
@@ -436,6 +379,7 @@ function RequestList() {
                   ? Math.max(0, Math.floor((Date.now() - created) / 86400000))
                   : null;
                 const dueDate = getRequestDueDate(row);
+                const requester = requesterOf(row);
                 const overdue =
                   dueDate && isOverdue(dueDate) && getRequestStatus(row) !== 'Done';
 
@@ -465,6 +409,12 @@ function RequestList() {
                           {displayText(row.type || row.improvement_type || row.requestType) || '—'}
                           {displayText(row.department || row.departments) ? ` · ${displayText(row.department || row.departments)}` : ''}
                         </p>
+                      </td>
+                      <td className="max-w-[180px]" title={requester.email || requester.name}>
+                        <p className="truncate font-medium text-slate-800">{requester.name || '—'}</p>
+                        {requester.email && (
+                          <p className="truncate text-[11px] text-slate-400 mt-0.5">{requester.email}</p>
+                        )}
                       </td>
                       <td className="text-slate-600 whitespace-nowrap">
                         {assigneeLabel(row.assignedTo || row.assigned_to || row.assignment)}

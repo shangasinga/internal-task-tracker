@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
+import ButtonSpinner from './ButtonSpinner';
 
-export default function PageHeader({ title, subtitle, actionLabel, actionTo, onAction, children }) {
+export default function PageHeader({ title, subtitle, actionLabel, actionTo, onAction, actionLoading = false, children }) {
   return (
     <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
       <div className="min-w-0">
@@ -15,7 +16,8 @@ export default function PageHeader({ title, subtitle, actionLabel, actionTo, onA
           </Link>
         )}
         {actionLabel && onAction && !actionTo && (
-          <button type="button" onClick={onAction} className="btn-primary">
+          <button type="button" onClick={onAction} disabled={actionLoading} aria-busy={actionLoading} className="btn-primary">
+            {actionLoading && <ButtonSpinner />}
             {actionLabel}
           </button>
         )}

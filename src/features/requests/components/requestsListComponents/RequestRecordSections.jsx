@@ -13,6 +13,7 @@ import {
   saveRequestAttachment,
 } from '../../../../lib/requestCollaboration';
 import { deleteAttachmentFile, uploadAttachmentFile } from '../../../../lib/requestAttachments';
+import ButtonSpinner from '../../../../components/shared/ButtonSpinner';
 
 function person(email) {
   const label = assigneeLabel(displayText(email));
@@ -102,6 +103,7 @@ export function RequestNotesSection({ row, canEdit, currentUser, onChanged }) {
             disabled={saving}
           />
           <button type="button" className="btn-secondary w-full" onClick={save} disabled={saving || !body.trim()}>
+            {saving && <ButtonSpinner />}
             {saving ? 'Saving…' : 'Add comment'}
           </button>
         </div>
@@ -201,6 +203,7 @@ export function RequestTimeSection({ row, canEdit, currentUser, onChanged }) {
             disabled={saving}
           />
           <button type="button" className="btn-secondary sm:col-span-2" onClick={save} disabled={saving}>
+            {saving && <ButtonSpinner />}
             {saving ? 'Saving…' : 'Log time'}
           </button>
         </div>
@@ -303,7 +306,8 @@ export function RequestAttachmentsSection({ row, canEdit, currentUser, onChanged
         </ul>
       )}
       {canEdit && (
-        <label className="btn-secondary w-full cursor-pointer">
+        <label className={`btn-secondary w-full ${saving ? 'pointer-events-none opacity-60' : 'cursor-pointer'}`} aria-busy={saving}>
+          {saving && <ButtonSpinner />}
           {saving ? 'Working…' : 'Upload a file'}
           <input type="file" className="sr-only" onChange={onFile} disabled={saving} />
         </label>

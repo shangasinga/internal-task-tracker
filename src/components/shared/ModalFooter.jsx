@@ -1,3 +1,5 @@
+import ButtonSpinner from './ButtonSpinner';
+
 export default function ModalFooter({
   onCancel,
   cancelLabel = 'Cancel',
@@ -37,7 +39,9 @@ export default function ModalFooter({
             className={submitClass}
             onClick={submitForm ? undefined : onSubmit}
             disabled={loading || disabled}
+            aria-busy={loading}
           >
+            {loading && <ButtonSpinner />}
             {loading ? loadingLabel : submitLabel}
           </button>
         )}

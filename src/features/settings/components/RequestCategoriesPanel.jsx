@@ -11,6 +11,7 @@ import {
 import { categoryTagFromName, UNCATEGORIZED_LABEL, UNCATEGORIZED_TAG } from '../../../lib/categoryTag';
 import ModalShell from '../../../components/shared/ModalShell';
 import ModalFooter from '../../../components/shared/ModalFooter';
+import ButtonSpinner from '../../../components/shared/ButtonSpinner';
 
 function TagChip({ tag, muted = false }) {
   return (
@@ -120,7 +121,7 @@ export default function RequestCategoriesPanel() {
             onChange={(e) => setName(e.target.value)}
           />
           <button type="submit" className="btn-primary gap-2 shrink-0" disabled={saving || !previewTag}>
-            <PlusIcon className="h-4 w-4" />
+            {saving ? <ButtonSpinner /> : <PlusIcon className="h-4 w-4" />}
             {saving ? 'Saving…' : 'Add category'}
           </button>
         </div>

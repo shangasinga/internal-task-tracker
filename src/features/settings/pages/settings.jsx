@@ -20,6 +20,7 @@ import UserManagement from '../components/UserManagement'
 import RequestCategoriesPanel from '../components/RequestCategoriesPanel'
 import { usePermissions } from '../../../hooks/usePermissions'
 import { useAuth } from '../../../hooks/AuthContext'
+import ButtonSpinner from '../../../components/shared/ButtonSpinner'
 
 const SECTIONS = [
   { id: 'workspace', label: 'Workspace', hint: 'How the tracker runs', icon: BuildingOffice2Icon },
@@ -80,7 +81,8 @@ function SaveBar({ onSave, saving, status, label, disabled }) {
       {status?.type === 'error' && (
         <span role="alert" className="text-sm text-red-600">{status.message}</span>
       )}
-      <button type="button" onClick={onSave} disabled={saving || disabled} className="btn-primary">
+      <button type="button" onClick={onSave} disabled={saving || disabled} aria-busy={saving} className="btn-primary">
+        {saving && <ButtonSpinner />}
         {saving ? 'Saving…' : label}
       </button>
     </div>

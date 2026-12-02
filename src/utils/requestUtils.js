@@ -19,6 +19,20 @@ export function assigneeLabel(value) {
   return at > 0 ? email.slice(0, at) : email;
 }
 
+/** Requester as a readable name plus their email, e.g. "jane.doe@x.com" -> { name: 'Jane Doe', email }. */
+export function requesterOf(row) {
+  const raw = String(row?.requesterEmail || row?.requestor || row?.requestedBy || '').trim();
+  if (!raw) return { name: '', email: '' };
+  if (!raw.includes('@')) return { name: raw, email: '' };
+  const name = raw
+    .split('@')[0]
+    .replace(/[._-]+/g, ' ')
+    .replace(/\d+/g, '')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return { name: name || raw, email: raw.toLowerCase() };
+}
+
 /**
  * Firestore document ids are strings. A numeric `id` field on the document
  * must not replace the real id — doc() then throws "indexOf is not a function".

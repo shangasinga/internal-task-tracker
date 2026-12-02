@@ -69,7 +69,7 @@ export default function NotificationBell({ email }) {
       >
         <BellIcon className="h-5 w-5" />
         {unread > 0 && (
-          <span className="absolute top-1.5 right-1.5 min-w-[1rem] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-4 text-center">
+          <span className="absolute top-1.5 right-1.5 min-w-[1rem] h-4 px-1 rounded-full bg-amber-400 text-slate-950 ring-2 ring-white text-[10px] font-bold leading-4 text-center">
             {unread > 9 ? '9+' : unread}
           </span>
         )}

@@ -19,6 +19,7 @@ import ModalFooter from "../../../../components/shared/ModalFooter";
 import ModalAlert from "../../../../components/shared/ModalAlert";
 import ModalFormSection from "../../../../components/shared/ModalFormSection";
 import InquiryFormatToolbar, { InquiryEmailPreview } from "../../../../components/shared/InquiryFormatToolbar";
+import ButtonSpinner from "../../../../components/shared/ButtonSpinner";
 
 const TEMPLATES = getInquiryTemplates();
 
@@ -319,6 +320,7 @@ function RequestInquiries({ onClose, row, embedded = false, onSent }) {
         </ModalFormSection>
         {embedded && (
           <button type="submit" className="btn-primary w-full" disabled={isLoading || isSuccess}>
+            {isLoading && <ButtonSpinner />}
             {isLoading ? "Sending…" : "Send formatted inquiry"}
           </button>
         )}

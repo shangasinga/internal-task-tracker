@@ -1,4 +1,4 @@
-export default function MetricCard({ label, value, subtitle, icon: Icon, accent = 'sun', loading }) {
+export default function MetricCard({ label, value, subtitle, icon: Icon, accent = 'sun', loading, onClick, selected = false }) {
   const accents = {
     sun: { bg: 'bg-amber-50', text: 'text-amber-700', value: 'text-slate-900', ring: 'from-amber-400/20' },
     green: { bg: 'bg-emerald-50', text: 'text-emerald-600', value: 'text-emerald-800', ring: 'from-emerald-400/15' },
@@ -9,9 +9,16 @@ export default function MetricCard({ label, value, subtitle, icon: Icon, accent 
     indigo: { bg: 'bg-amber-50', text: 'text-amber-700', value: 'text-slate-900', ring: 'from-amber-400/20' },
   };
   const a = accents[accent] || accents.sun;
+  const interactive = typeof onClick === 'function';
+  const Tag = interactive ? 'button' : 'div';
 
   return (
-    <div className={`metric-card bg-gradient-to-br ${a.ring} to-transparent`}>
+    <Tag
+      type={interactive ? 'button' : undefined}
+      onClick={onClick}
+      aria-pressed={interactive ? selected : undefined}
+      className={`metric-card ${interactive ? 'metric-card-button' : `bg-gradient-to-br ${a.ring} to-transparent`} ${selected ? 'metric-card-selected' : ''}`}
+    >
       <div className="flex items-start justify-between gap-3">
         <p className="metric-label">{label}</p>
         {Icon && (
@@ -28,6 +35,6 @@ export default function MetricCard({ label, value, subtitle, icon: Icon, accent 
         )}
         {subtitle && <p className="metric-subtitle">{subtitle}</p>}
       </div>
-    </div>
+    </Tag>
   );
 }

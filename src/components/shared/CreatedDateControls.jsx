@@ -32,7 +32,7 @@ function PlainSelect({ label, value, onChange, children }) {
  * Filter by the year, or year and month, a request was created ('YYYY' or 'YYYY-MM'),
  * and choose newest or oldest first.
  */
-export default function CreatedDateControls({ month, onMonthChange, sort, onSortChange }) {
+export default function CreatedDateControls({ month, onMonthChange, sort, onSortChange, dense = false }) {
   const now = new Date();
   const thisYear = now.getFullYear();
   const [year = '', monthPart = ''] = String(month || '').split('-');
@@ -90,12 +90,12 @@ export default function CreatedDateControls({ month, onMonthChange, sort, onSort
               type="button"
               onClick={() => onSortChange(value)}
               aria-pressed={active}
-              className={`inline-flex h-full items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
-                active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
-              }`}
+              className={`inline-flex h-full items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                dense ? 'px-2' : 'px-3'
+              } ${active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
             >
               {icon}
-              {label}
+              <span className={dense ? 'sr-only' : ''}>{label}</span>
             </button>
           );
         })}

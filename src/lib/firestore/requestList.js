@@ -148,9 +148,12 @@ export async function fetchRequestListPage(filters, cursor = null) {
         source: 'firestore',
       };
     } catch (err) {
-      if (!isMissingIndex(err)) throw err;
+      if (!isMissingIndex(err) || filters.status) throw err;
       console.warn('Request list index not ready; filtering in the browser.', err.message);
     }
+  }
+  if (filters.status) {
+    throw new Error('Status is filtered in Firestore.');
   }
   const offset = typeof cursor === 'number' ? cursor : 0;
   const rows = filterRowsLocally(await allRows(), filters);
@@ -197,7 +200,7 @@ export async function countRequestList(filters) {
     const snap = await getCountFromServer(query(collection(db, 'requests'), ...listConstraints(filters)));
     return snap.data().count;
   } catch (err) {
-    if (!isMissingIndex(err)) throw err;
+    if (!isMissingIndex(err) || filters.status) throw err;
     return filterRowsLocally(await allRows(), filters).length;
   }
 }

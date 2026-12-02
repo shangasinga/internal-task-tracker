@@ -5,6 +5,7 @@ import {
   LinkIcon,
 } from '@heroicons/react/24/outline';
 import { statusLinkFor } from '../../../../lib/statusLink';
+import ButtonSpinner from '../../../../components/shared/ButtonSpinner';
 import SidePanel from '../../../../components/shared/SidePanel';
 import StatusBadge from '../../../../components/shared/StatusBadge';
 import WorkflowStatusPicker from '../../../../components/shared/WorkflowStatusPicker';
@@ -498,7 +499,9 @@ export default function TaskSidePanel({
               className="btn-primary w-full"
               onClick={handleStatusSave}
               disabled={saving}
+              aria-busy={saving}
             >
+              {saving && <ButtonSpinner />}
               {saving
                 ? 'Saving…'
                 : status === 'solved'
@@ -667,6 +670,7 @@ export default function TaskSidePanel({
                       onClick={handleDocsOnlySave}
                       disabled={saving}
                     >
+                      {saving && <ButtonSpinner />}
                       {saving ? 'Saving…' : 'Save documentation'}
                     </button>
                   </div>
@@ -711,6 +715,7 @@ export default function TaskSidePanel({
                 onClick={handleSaveCategory}
                 disabled={!canEditWorkflow || saving}
               >
+                {saving && <ButtonSpinner />}
                 {saving ? 'Saving…' : 'Save category'}
               </button>
               <h3 className="text-sm font-semibold text-slate-800 mb-2">Assign owner</h3>
@@ -753,6 +758,7 @@ export default function TaskSidePanel({
                   onClick={handleAssign}
                   disabled={!canEditWorkflow || saving}
                 >
+                  {saving && <ButtonSpinner />}
                   {saving ? 'Saving…' : 'Confirm assignment'}
                 </button>
               </div>
@@ -781,6 +787,7 @@ export default function TaskSidePanel({
                 onClick={handleSaveParticipants}
                 disabled={!canEditWorkflow || saving}
               >
+                {saving && <ButtonSpinner />}
                 {saving ? 'Saving…' : 'Save participants'}
               </button>
             </section>

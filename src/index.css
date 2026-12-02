@@ -4,34 +4,42 @@
   --font-sans: "Plus Jakarta Sans", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 
-  /* SunKing-inspired: charcoal ink + solar amber — not purple/indigo */
-  --color-ink-950: #0c1222;
-  --color-ink-900: #121a2b;
-  --color-ink-800: #1a2438;
-  --color-ink-700: #243049;
-  --color-ink-600: #3d4d6b;
-  --color-ink-500: #5a6b88;
-  --color-ink-400: #8494ad;
-  --color-ink-300: #b4bfd0;
-  --color-ink-200: #d8dee9;
-  --color-ink-100: #eceff5;
-  --color-ink-50: #f5f7fb;
+  /*
+   * SunKing palette. "amber" is retuned around the brand yellow (#FBDF00) and
+   * deepens to bronze so text stays readable; "slate" is a warm graphite.
+   * Every amber-* and slate-* class in the app picks these up.
+   */
+  --color-amber-50: #fffbe0;
+  --color-amber-100: #fff4b3;
+  --color-amber-200: #ffeb73;
+  --color-amber-300: #ffe233;
+  --color-amber-400: #fbdf00;
+  --color-amber-500: #ecc900;
+  --color-amber-600: #b89700;
+  --color-amber-700: #7f6400;
+  --color-amber-800: #5e4900;
+  --color-amber-900: #3f3104;
+  --color-amber-950: #241c02;
 
-  --color-sun-50: #fffbeb;
-  --color-sun-100: #fef3c7;
-  --color-sun-200: #fde68a;
-  --color-sun-300: #fcd34d;
-  --color-sun-400: #fbbf24;
-  --color-sun-500: #f59e0b;
-  --color-sun-600: #d97706;
-  --color-sun-700: #b45309;
+  --color-slate-50: #f8f8f7;
+  --color-slate-100: #efeeec;
+  --color-slate-200: #e2dfd7;
+  --color-slate-300: #cbc7bc;
+  --color-slate-400: #9d988c;
+  --color-slate-500: #736e65;
+  --color-slate-600: #57534c;
+  --color-slate-700: #423f3a;
+  --color-slate-800: #2c2a27;
+  --color-slate-900: #1b1a18;
+  --color-slate-950: #11100f;
 
-  --color-brand: #d97706;
-  --color-brand-hover: #b45309;
-  --color-brand-soft: #fffbeb;
+  --color-brand: #fbdf00;
+  --color-button: #2c2a27;
+  --color-button-hover: #1b1a18;
   --color-surface: #ffffff;
-  --color-canvas: #f3f5f9;
-  --color-border: #e2e8f0;
+  --color-canvas: #f5f5f5;
+  --color-border: #e2dfd7;
+  --color-sidebar: #161513;
 }
 
 html {
@@ -42,7 +50,7 @@ html {
 
 body {
   background: var(--color-canvas);
-  color: var(--color-ink-900);
+  color: var(--color-slate-900);
 }
 
 /* ——— Layout shell ——— */
@@ -52,7 +60,7 @@ body {
 }
 
 .app-sidebar {
-  background: linear-gradient(180deg, var(--color-ink-950) 0%, var(--color-ink-900) 55%, #0e1628 100%);
+  background: var(--color-sidebar);
   @apply flex flex-col shrink-0 border-r border-white/5;
 }
 
@@ -89,10 +97,7 @@ body {
 
 .app-content {
   @apply flex-1 overflow-y-auto;
-  background:
-    radial-gradient(1200px 400px at 10% -10%, rgba(251, 191, 36, 0.06), transparent 50%),
-    radial-gradient(900px 300px at 100% 0%, rgba(15, 23, 42, 0.03), transparent 45%),
-    var(--color-canvas);
+  background: var(--color-canvas);
 }
 
 .app-content-inner {
@@ -145,17 +150,48 @@ body {
   @apply p-2.5 rounded-xl shrink-0;
 }
 
+.metric-card-button {
+  @apply flex w-full cursor-pointer flex-col p-4 text-left;
+  min-height: 7.25rem;
+}
+
+.metric-card.metric-card-button:hover {
+  border-color: var(--color-slate-400);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.metric-card-button:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.metric-card-button .metric-label {
+  min-height: 2.5rem;
+}
+
+.metric-card.metric-card-selected,
+.metric-card.metric-card-selected:hover {
+  border-color: var(--color-button);
+  box-shadow: inset 0 -3px 0 var(--color-brand);
+}
+
 /* ——— Buttons ——— */
 .btn-primary {
   @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold
-    text-white rounded-xl shadow-sm
-    focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-500
-    transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed;
-  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+    rounded-xl text-white shadow-sm
+    focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-400
+    transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed;
+  background: var(--color-button);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+  background: var(--color-button-hover);
+}
+
+.btn-primary[aria-busy='true']:disabled,
+.btn-secondary[aria-busy='true']:disabled {
+  opacity: 0.85;
+  cursor: wait;
 }
 
 .btn-secondary {
@@ -206,7 +242,7 @@ body {
 
 .table-toolbar {
   @apply flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 px-5 py-4
-    border-b border-slate-100 bg-gradient-to-r from-slate-50/80 to-white;
+    border-b border-slate-100 bg-white;
 }
 
 .table-pagination {
@@ -234,8 +270,17 @@ body {
 }
 
 .nav-item-active {
-  @apply bg-gradient-to-r from-amber-500/20 to-amber-500/5 text-white
-    border border-amber-500/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)];
+  @apply relative bg-white/[0.06] text-white;
+}
+
+.nav-item-active::before {
+  content: '';
+  @apply absolute left-0 top-2 bottom-2 w-[3px] rounded-full;
+  background: var(--color-brand);
+}
+
+.nav-item-active svg {
+  color: var(--color-brand);
 }
 
 .nav-section {
@@ -452,8 +497,8 @@ body {
 
 .dashboard-hero {
   @apply relative overflow-hidden rounded-2xl border border-slate-800/50 text-white;
-  background:
-    linear-gradient(135deg, #0f172a 0%, #1e293b 45%, rgba(180, 83, 9, 0.45) 100%);
+  background: var(--color-sidebar);
+  box-shadow: inset 4px 0 0 var(--color-brand);
   grid-column: 1 / -1;
 }
 
