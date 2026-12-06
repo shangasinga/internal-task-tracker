@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchRequestDetail } from '../../../../lib/firestore/requestRepository';
 import {
   ClipboardDocumentListIcon,
   EnvelopeIcon,
@@ -16,9 +17,10 @@ import {
   getRequestStatus,
   getRequestPriority,
   getRequestDueDate,
+  isRequestOverdue,
 } from '../../../../utils/requestUtils';
-import { parseRequestDate, isOverdue } from '../../../../utils/dateUtils';
-import { normalizeTaskStatus } from '../../../../constants/taskConstants';
+import { parseRequestDate } from '../../../../utils/dateUtils';
+import { normalizeTaskStatus, statusToDisplay } from '../../../../constants/taskConstants';
 import { PRIORITIES } from '../../../../constants/catalog';
 import {
   normalizeImplementationDocumentation,
@@ -73,11 +75,27 @@ function DetailField({ label, value }) {
 }
 
 export default function TaskSidePanel({
-  row,
+  row: openedRow,
   onClose,
   onRefresh,
   initialSection = 'overview',
 }) {
+  // The panel keeps its own copy of the request and reloads it after each save,
+  // so the status badge, Overdue and "current status" reflect what was saved.
+  const [row, setRow] = useState(openedRow);
+  useEffect(() => {
+    setRow(openedRow);
+  }, [openedRow]);
+  const refreshAfterSave = useCallback(async () => {
+    onRefresh?.();
+    if (!openedRow?.id) return;
+    try {
+      const fresh = await fetchRequestDetail(openedRow.id);
+      if (fresh) setRow({ ...fresh, status: statusToDisplay(fresh.status), request_status: statusToDisplay(fresh.status) });
+    } catch {
+      /* Keep showing the saved form values; the list refresh still runs. */
+    }
+  }, [onRefresh, openedRow?.id]);
   const { currentUser } = useAuth();
   const { canAssignTasks } = usePermissions();
   const { data: activeUsers = [] } = useActiveUsers();
@@ -189,7 +207,7 @@ export default function TaskSidePanel({
     parseRequestDate(row.createdAt) ||
     parseRequestDate(row.created_at) ||
     parseRequestDate(row.timestamp);
-  const overdue = due && isOverdue(due) && currentStatus !== 'solved';
+  const overdue = isRequestOverdue(row);
   const taskLabel = displayText(row.row_id || row.ticketNumber || row.id).slice(0, 24);
   const showImplDocsForm = status === 'solved';
   const isAlreadyDone = currentStatus === 'solved';
@@ -237,7 +255,7 @@ export default function TaskSidePanel({
         ...categoryPayload,
       });
       setSuccess('Assigned to you.');
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Failed to assign task.');
@@ -263,7 +281,7 @@ export default function TaskSidePanel({
         currentUserEmail: currentUser?.email,
       });
       setSuccess('Flags saved.');
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Flags could not be saved.');
@@ -287,7 +305,7 @@ export default function TaskSidePanel({
         currentUserEmail: currentUser?.email,
       });
       setSuccess(categoryPayload.categoryTag ? 'Category saved.' : 'Category cleared. This request counts as Other.');
-      onRefresh?.();
+      await refreshAfterSave();
     } catch (err) {
       setError(err.message || 'Category could not be saved.');
     } finally {
@@ -317,7 +335,7 @@ export default function TaskSidePanel({
         ...categoryPayload,
       });
       setSuccess('Task assigned.');
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Failed to assign task.');
@@ -346,7 +364,7 @@ export default function TaskSidePanel({
           ? 'Participants saved.'
           : 'Participants cleared.'
       );
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Participants could not be saved.');
@@ -363,8 +381,11 @@ export default function TaskSidePanel({
       setError('You do not have permission to update workflow.');
       return;
     }
-    if (!closureDays || closureDays < 1) {
-      setError('Estimated completion days (1–90) is required.');
+    // Days drive the due date, so they matter only while the clock runs.
+    const running = status === 'scoping' || status === 'wip';
+    const daysValue = Number.parseInt(String(closureDays ?? ''), 10);
+    if (running && !(daysValue >= 1 && daysValue <= 90)) {
+      setError('Estimated completion days (1–90) is required for Scoping and WIP.');
       return;
     }
     const reopening = currentStatus === 'solved' && status === 'wip';
@@ -390,10 +411,12 @@ export default function TaskSidePanel({
       docsPayload = normalized;
     }
 
-    const today = new Date();
-    const closureDate = new Date(today);
-    closureDate.setDate(today.getDate() + parseInt(closureDays, 10));
-    const formattedDate = closureDate.toISOString().split('T')[0];
+    let formattedDate = '';
+    if (Number.isInteger(daysValue) && daysValue > 0) {
+      const closureDate = new Date();
+      closureDate.setDate(closureDate.getDate() + daysValue);
+      formattedDate = closureDate.toISOString().split('T')[0];
+    }
 
     setSaving(true);
     try {
@@ -415,7 +438,7 @@ export default function TaskSidePanel({
       }
       if (docsPayload) setImplDocs(docsPayload);
       setSuccess('Workflow updated.');
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Failed to update status.');
@@ -447,7 +470,7 @@ export default function TaskSidePanel({
       });
       setImplDocs(saved);
       setSuccess('Implementation documentation saved.');
-      onRefresh?.();
+      await refreshAfterSave();
       await reloadActivity();
     } catch (err) {
       setError(err.message || 'Failed to save documentation.');
@@ -805,8 +828,11 @@ export default function TaskSidePanel({
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div>
-                  <label className="section-label">Days to complete</label>
+                  <label htmlFor="closure-days" className="section-label">
+                    {status === 'scoping' || status === 'wip' ? 'Days to complete *' : 'Days to complete (optional)'}
+                  </label>
                   <input
+                    id="closure-days"
                     type="number"
                     min={1}
                     max={90}
@@ -816,6 +842,7 @@ export default function TaskSidePanel({
                     placeholder="14"
                     disabled={!canEditWorkflow || saving}
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">Changing this moves the due date. Other edits keep it.</p>
                 </div>
               </div>
               {(status === 'solved' || status === 'on_hold' || status === 'deferred' || (currentStatus === 'solved' && status === 'wip')) && (

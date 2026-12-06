@@ -4,8 +4,8 @@ import { useAuth } from "../../../hooks/AuthContext";
 import TaskSidePanel from "../components/requestsListComponents/TaskSidePanel";
 import SkeletonTable from "../../../components/SkeletonTable";
 import EmptyState from "../../../components/EmptyState";
-import { assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate, requesterOf } from "../../../utils/requestUtils";
-import { parseRequestDate, isOverdue, monthLabel } from "../../../utils/dateUtils";
+import { assigneeLabel, getRequestStatus, getRequestPriority, getRequestDueDate, isRequestOverdue, requesterOf } from "../../../utils/requestUtils";
+import { parseRequestDate, monthLabel } from "../../../utils/dateUtils";
 import PageHeader from "../../../components/shared/PageHeader";
 import StatusBadge from "../../../components/shared/StatusBadge";
 import SegmentedTabs from "../../../components/shared/SegmentedTabs";
@@ -378,10 +378,8 @@ function RequestList() {
                 const days = created
                   ? Math.max(0, Math.floor((Date.now() - created) / 86400000))
                   : null;
-                const dueDate = getRequestDueDate(row);
                 const requester = requesterOf(row);
-                const overdue =
-                  dueDate && isOverdue(dueDate) && getRequestStatus(row) !== 'Done';
+                const overdue = isRequestOverdue(row);
 
                 return (
                     <tr

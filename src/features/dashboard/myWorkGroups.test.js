@@ -14,7 +14,7 @@ describe('My Work urgency groups', () => {
     expect(urgencyOf({ status: 'Solved', estimated_closure_date: '2026-11-01' }, now)).toBe('done');
   });
 
-  it('returns groups in order, skips empty ones and keeps row order', () => {
+  it('returns groups in order, skips empty ones and puts the soonest due date first', () => {
     const rows = [
       { id: 'a', status: 'Solved' },
       { id: 'b', status: 'WIP', estimated_closure_date: '2026-11-30' },
@@ -22,7 +22,7 @@ describe('My Work urgency groups', () => {
       { id: 'd', status: 'WIP', estimated_closure_date: '2026-11-15' },
     ];
     expect(groupByUrgency(rows, now).map((g) => [g.id, g.rows.map((r) => r.id)])).toEqual([
-      ['overdue', ['b', 'd']],
+      ['overdue', ['d', 'b']],
       ['none', ['c']],
       ['done', ['a']],
     ]);

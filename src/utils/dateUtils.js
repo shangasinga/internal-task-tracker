@@ -1,6 +1,6 @@
-export const isOverdue = (dueDate) => {
+export const isOverdue = (dueDate, now = new Date()) => {
   if (!dueDate) return false;
-  const today = new Date();
+  const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const due = new Date(dueDate);
   due.setHours(0, 0, 0, 0);

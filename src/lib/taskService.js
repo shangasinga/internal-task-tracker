@@ -429,6 +429,12 @@ export async function assignIntakeTask({
   return assigneeData;
 }
 
+/** The estimated days already saved on a request, or null. */
+export function savedClosureDays(row) {
+  const saved = Number.parseInt(String(row?.estimated_closure_days ?? row?.timeRequirementDays ?? '').trim(), 10);
+  return Number.isInteger(saved) ? saved : null;
+}
+
 export async function updateIntakeTaskStatus({
   row,
   status,
@@ -446,10 +452,9 @@ export async function updateIntakeTaskStatus({
   const prevStatus = getRequestStatus(row);
   const prevPriority = getRequestPriority(row);
   const days = Number.parseInt(String(estimatedClosureDays ?? '').trim(), 10);
+  const hasDays = Number.isInteger(days);
+  const daysChanged = hasDays && days !== savedClosureDays(row);
   const closureData = {
-    estimated_closure_days: Number.isInteger(days) ? days : null,
-    timeRequirementDays: Number.isInteger(days) ? days : null,
-    estimated_closure_date: estimatedClosureDate,
     request_status: status,
     request_priority: priority,
     triageSize,
@@ -461,8 +466,18 @@ export async function updateIntakeTaskStatus({
     updated_at: serverTimestamp(),
     updated_by: currentUserEmail || '',
   };
-  if (status === 'scoping' || status === 'wip') {
-    Object.assign(closureData, slaFieldsFromDays(row, estimatedClosureDays));
+  // The due date moves only when someone changes the estimated days (or the
+  // request never had one). Saving a priority or a note must not reset it.
+  if (daysChanged) {
+    Object.assign(closureData, {
+      estimated_closure_days: days,
+      timeRequirementDays: days,
+      estimated_closure_date: estimatedClosureDate,
+    });
+  }
+  const running = status === 'scoping' || status === 'wip';
+  if (running && hasDays && (daysChanged || !row?.slaDueAt)) {
+    Object.assign(closureData, slaFieldsFromDays(row, days));
   }
 
   if (implementationDocumentation !== undefined) {
@@ -513,7 +528,7 @@ export async function updateIntakeTaskStatus({
     fromPriority: prevPriority,
     toPriority: priority,
     observation: observation || '',
-    estimated_closure_days: Number.isInteger(days) ? days : null,
+    estimated_closure_days: hasDays ? days : savedClosureDays(row),
     ...(closureData.participants ? { participants: closureData.participants } : {}),
     user: currentUserEmail || '',
     timestamp: serverTimestamp(),

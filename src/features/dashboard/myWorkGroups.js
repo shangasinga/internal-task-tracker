@@ -29,9 +29,17 @@ export function urgencyOf(row, now = new Date()) {
   return 'later';
 }
 
-/** Rows split into urgency groups, in the order above, skipping empty groups. Order within a group is kept. */
+/**
+ * Rows split into urgency groups, in the order above, skipping empty groups.
+ * Within a group the soonest due date comes first; rows without one keep their order.
+ */
 export function groupByUrgency(rows, now = new Date()) {
   const buckets = new Map(URGENCY_GROUPS.map((group) => [group.id, []]));
-  for (const row of rows) buckets.get(urgencyOf(row, now)).push(row);
+  const byDue = [...rows].sort((a, b) => {
+    const left = getRequestDueDate(a) || '9999';
+    const right = getRequestDueDate(b) || '9999';
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  for (const row of byDue) buckets.get(urgencyOf(row, now)).push(row);
   return URGENCY_GROUPS.map((group) => ({ ...group, rows: buckets.get(group.id) })).filter((group) => group.rows.length);
 }

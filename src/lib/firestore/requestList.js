@@ -173,6 +173,29 @@ export async function fetchRequestListPage(filters, cursor = null) {
 }
 
 const OPEN_STATUS_KEYS = ['scoping', 'wip'];
+export const ACTIVE_STATUS_KEYS = ['scoping', 'wip', 'on_hold', 'deferred'];
+export const MY_ACTIVE_CAP = 300;
+
+/**
+ * Every active request assigned to one person, in one query (capped), so My
+ * Work can order the whole queue by urgency instead of one page at a time.
+ * Search and month are applied in the browser on this small set.
+ */
+export async function fetchMyActiveRequests(me, { terms = [], month = '' } = {}) {
+  const self = String(me || '').toLowerCase();
+  if (!self) return { rows: [], capped: false };
+  const snap = await getDocs(
+    query(
+      collection(db, 'requests'),
+      where('assigneeKey', '==', self),
+      where('statusKey', 'in', ACTIVE_STATUS_KEYS),
+      orderBy('submittedAt', 'desc'),
+      limit(MY_ACTIVE_CAP)
+    )
+  );
+  const rows = filterRowsLocally(snap.docs.map(toRow), { terms, month });
+  return { rows, capped: snap.size >= MY_ACTIVE_CAP };
+}
 const PAUSED_STATUS_KEYS = ['on_hold', 'deferred'];
 
 /** Overdue and paused totals for one assignee, counted in Firestore. */

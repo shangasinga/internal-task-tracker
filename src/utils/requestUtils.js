@@ -1,6 +1,7 @@
 import { doc } from 'firebase/firestore';
 import { normalizeTaskStatus, statusToDisplay, statusToLegacy } from '../constants/taskConstants';
 import { normalizeIntakeDoc } from '../lib/taskAdapter';
+import { isOverdue } from './dateUtils';
 
 /** Email stored as a string or as { userEmail } / { email }. */
 export function assigneeEmail(value) {
@@ -141,6 +142,17 @@ export function getRequestStatus(request) {
   return statusToDisplay(normalizeTaskStatus(request?.status || request?.request_status || request?.statusLabel));
 }
 
+/**
+ * Overdue means the clock is running and the due day has passed: only Scoping
+ * and WIP. Solved and Closed are finished; On Hold and Deferred are paused.
+ */
+export function isRequestOverdue(request, now = new Date()) {
+  const status = normalizeTaskStatus(request?.status || request?.request_status || request?.statusLabel);
+  if (status !== 'scoping' && status !== 'wip') return false;
+  const due = getRequestDueDate(request);
+  return Boolean(due) && isOverdue(due, now);
+}
+
 export function getRequestPriority(request) {
   const p = request?.priority || request?.request_priority || 'medium';
   const lower = String(p).toLowerCase();
@@ -161,7 +173,10 @@ export function getRequestDueDate(request) {
     if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 10);
     return null;
   };
+  // slaDueAt is the due date the backend uses for reminders and overdue
+  // counts; the older date fields are fallbacks for requests without one.
   return (
+    asDay(request?.slaDueAt) ||
     asDay(request?.dueDate) ||
     asDay(request?.estimated_closure_date) ||
     asDay(request?.estimatedClosureDate) ||

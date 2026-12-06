@@ -5,8 +5,9 @@ import {
   getRequestStatus,
   getRequestPriority,
   getRequestDueDate,
+  isRequestOverdue,
 } from '../../../../utils/requestUtils';
-import { parseRequestDate, isOverdue } from '../../../../utils/dateUtils';
+import { parseRequestDate } from '../../../../utils/dateUtils';
 
 /**
  * Enterprise-style task detail panel — real Firestore fields only.
@@ -32,7 +33,7 @@ export default function RequestDetail({
     parseRequestDate(row.createdAt) ||
     parseRequestDate(row.created_at) ||
     parseRequestDate(row.timestamp);
-  const overdue = due && isOverdue(due) && status !== 'Done';
+  const overdue = isRequestOverdue(row);
   const linked = row.projectId || row.linkedProjectId;
 
   return (

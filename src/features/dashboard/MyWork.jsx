@@ -14,7 +14,8 @@ import { TableActionsMenu } from '../../components/shared/TableRowActions';
 import TaskSidePanel from '../requests/components/requestsListComponents/TaskSidePanel';
 import SectionErrorBoundary from '../../components/shared/SectionErrorBoundary';
 import { usePagedRequests } from '../../hooks/usePagedRequests';
-import { countAssigneeHealth, searchTerms } from '../../lib/firestore/requestList';
+import { countAssigneeHealth, fetchMyActiveRequests, MY_ACTIVE_CAP, searchTerms } from '../../lib/firestore/requestList';
+import SegmentedTabs from '../../components/shared/SegmentedTabs';
 import { displayText } from '../../utils/displayText';
 import TablePagination from '../../components/shared/TablePagination';
 import { useDebounced } from '../../hooks/useDebounced';
@@ -44,8 +45,33 @@ function MyWork() {
     [me, debouncedSearch, createdMonth, sortOrder]
   );
   const filtered = Boolean(debouncedSearch || createdMonth);
-  const list = usePagedRequests(filters, { enabled: Boolean(me) });
-  const groups = useMemo(() => groupByUrgency(list.rows), [list.rows]);
+  const [tab, setTab] = useState('active');
+
+  // Active: the whole queue in one read, ordered by urgency across every request.
+  const active = useQuery({
+    queryKey: ['requestPage', 'myActive', me, filters.terms, filters.month],
+    queryFn: () => fetchMyActiveRequests(me, { terms: filters.terms, month: filters.month }),
+    enabled: Boolean(me),
+    staleTime: 60 * 1000,
+  });
+  // Solved: paged, newest first, only loaded when the tab is opened.
+  const solved = usePagedRequests({ ...filters, status: 'solved' }, { enabled: Boolean(me) && tab === 'solved' });
+
+  const activeRows = useMemo(() => active.data?.rows || [], [active.data]);
+  const list = tab === 'solved'
+    ? solved
+    : {
+        rows: activeRows,
+        loading: active.isLoading,
+        error: active.error,
+        refresh: solved.refresh,
+      };
+  const groups = useMemo(
+    () => (tab === 'solved'
+      ? [{ id: 'done', label: 'Solved', tone: 'text-emerald-700', rows: solved.rows }].filter((g) => g.rows.length)
+      : groupByUrgency(activeRows)),
+    [tab, activeRows, solved.rows]
+  );
   const health = useQuery({
     queryKey: ['requestCount', 'health', me],
     queryFn: () => countAssigneeHealth(me),
@@ -79,7 +105,7 @@ function MyWork() {
       <PageHeader title="My work" subtitle="Requests assigned to you, grouped by what needs attention first." />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <MetricCard label="My requests" value={list.total ?? '—'} icon={DocumentTextIcon} accent="sun" loading={list.total == null} />
+        <MetricCard label="Active requests" value={active.data ? activeRows.length : '—'} icon={DocumentTextIcon} accent="sun" loading={active.isLoading} />
         <MetricCard label="Overdue" value={health.data?.overdue ?? '—'} icon={ExclamationTriangleIcon} accent="red" loading={health.isLoading} />
         <MetricCard label="Paused" value={health.data?.paused ?? '—'} icon={PauseCircleIcon} accent="amber" loading={health.isLoading} />
       </div>
@@ -89,9 +115,17 @@ function MyWork() {
           <div>
             <h2 className="text-base font-semibold text-slate-900">Assigned to me</h2>
             <p className="text-xs text-slate-500">
-              {createdMonth ? `Created in ${monthLabel(createdMonth)}` : 'Grouped by due date'}
-              {list.total > list.rows.length ? ' · groups cover this page' : ''}
+              {tab === 'active' ? 'Most urgent first, soonest due date within each group' : 'Solved, newest first'}
+              {createdMonth ? ` · created in ${monthLabel(createdMonth)}` : ''}
+              {tab === 'active' && active.data?.capped ? ` · showing the newest ${MY_ACTIVE_CAP}` : ''}
             </p>
+            <div className="mt-2">
+              <SegmentedTabs
+                tabs={[{ id: 'active', label: 'Active' }, { id: 'solved', label: 'Solved' }]}
+                active={tab}
+                onChange={setTab}
+              />
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <CreatedDateControls
@@ -122,7 +156,9 @@ function MyWork() {
             description={
               filtered
                 ? 'Try another month, a ticket number, or a different word.'
-                : 'Requests assigned to you will appear here.'
+                : tab === 'solved'
+                  ? 'Requests you solve will appear here.'
+                  : 'Active requests assigned to you will appear here.'
             }
           />
         ) : (
@@ -183,7 +219,7 @@ function MyWork() {
             </table>
           </div>
         )}
-        <TablePagination pager={list} noun="requests" />
+        {tab === 'solved' && <TablePagination pager={solved} noun="requests" />}
       </div>
 
       {panelOpen && selectedRow && (
@@ -191,7 +227,7 @@ function MyWork() {
           <TaskSidePanel
             row={selectedRow}
             onClose={() => setPanelOpen(false)}
-            onRefresh={list.refresh}
+            onRefresh={solved.refresh}
             initialSection={panelSection}
           />
         </SectionErrorBoundary>
