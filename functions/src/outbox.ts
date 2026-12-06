@@ -8,6 +8,8 @@ import { getDb, admin } from './shared/admin';
 import { zapDestinationUrl } from './shared/secrets';
 
 const LEASE_MS = 60_000;
+/** Give up on a slow Zapier call well inside the lease, so the retry path takes over. */
+export const ZAPIER_TIMEOUT_MS = 15_000;
 
 export interface OutboxLeaseFields {
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'dead';
@@ -105,6 +107,7 @@ export async function deliverOutboxEvent(eventId: string): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ZAPIER_TIMEOUT_MS),
     });
     if (!res.ok) {
       throw new Error(`Zapier HTTP ${res.status}`);

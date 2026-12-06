@@ -10,7 +10,7 @@ import {
   ClockIcon,
 } from '@heroicons/react/24/outline';
 import { useQuery } from '@tanstack/react-query';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../../../firebaseConfig';
 import { getRequestDueDate, getRequestStatus, getRequestPriority } from '../../utils/requestUtils';
 import StatusBadge from '../../components/shared/StatusBadge';
@@ -18,39 +18,42 @@ import { useAppMetrics } from '../../hooks/useAppMetrics';
 import { useAuth } from '../../hooks/AuthContext';
 import { Link } from 'react-router-dom';
 import { fetchRecentRequests } from '../../lib/firestore/api';
-import { normalizeRequestStatus } from '../../constants/taskConstants';
 import { useActiveUsers } from '../../hooks/useActiveUsers';
 import CategorySummary from './CategorySummary';
 import MarketDepartmentReport from './MarketDepartmentReport';
 
 const LIST_STALE_MS = 60 * 1000;
 
+const ACTIVE_STATUS_KEYS = ['scoping', 'wip', 'on_hold', 'deferred'];
+
+/** My newest active requests, on the assignee field the backend keeps normalised. */
 async function listAssignedToMe(email) {
   const me = String(email || '').trim().toLowerCase();
   if (!me) return [];
-  const col = collection(db, 'requests');
-  const [byField, byMap] = await Promise.all([
-    getDocs(query(col, where('assigned_to', '==', me), limit(8))),
-    getDocs(query(col, where('assignment.userEmail', '==', me), limit(8))),
-  ]);
-  const rows = new Map();
-  [...byField.docs, ...byMap.docs].forEach((d) => {
-    rows.set(d.id, { id: d.id, ...d.data() });
-  });
-  return [...rows.values()].slice(0, 8);
+  const snap = await getDocs(
+    query(
+      collection(db, 'requests'),
+      where('assigneeKey', '==', me),
+      where('statusKey', 'in', ACTIVE_STATUS_KEYS),
+      orderBy('submittedAt', 'desc'),
+      limit(8)
+    )
+  );
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
+/** Newest critical and high priority requests that are still active. */
 async function listHighPriority() {
   const snap = await getDocs(
-    query(collection(db, 'requests'), where('priority', '==', 'high'), limit(12))
+    query(
+      collection(db, 'requests'),
+      where('priorityKey', 'in', ['critical', 'high']),
+      where('statusKey', 'in', ACTIVE_STATUS_KEYS),
+      orderBy('submittedAt', 'desc'),
+      limit(5)
+    )
   );
-  return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .filter((row) => {
-      const status = normalizeRequestStatus(row.status || row.request_status);
-      return status !== 'solved' && status !== 'closed';
-    })
-    .slice(0, 5);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
 function getGreeting() {

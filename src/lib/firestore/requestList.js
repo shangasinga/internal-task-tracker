@@ -71,8 +71,14 @@ function matchesExtraTerms(docSnap, terms) {
   return terms.slice(1).every((term) => words.has(term));
 }
 
-function isMissingIndex(err) {
-  return err?.code === 'failed-precondition' || /index/i.test(String(err?.message || ''));
+/**
+ * Only a missing or still-building composite index may fall back to reading
+ * every request in the browser. Any other error (permissions, network, quota)
+ * is shown to the user instead: falling back on those would make every open
+ * tab download the whole collection at once.
+ */
+export function isMissingIndex(err) {
+  return err?.code === 'failed-precondition' && /index/i.test(String(err?.message || ''));
 }
 
 let allRowsCache = null;

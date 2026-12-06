@@ -219,7 +219,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    match /callbackInbox/{id} {
+    match /webhookInbox/{id} {
       allow read: if isAdmin();
       allow write: if false;
     }

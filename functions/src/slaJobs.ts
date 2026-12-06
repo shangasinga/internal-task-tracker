@@ -1,6 +1,7 @@
 /**
  * SLA reminders, deferral reviews, weekly digest (README Phase 11).
- * Pages through every matching request; paused statuses skip ordinary due reminders.
+ * Queries the normalised statusKey, so legacy status spellings are included.
+ * Paused and finished requests never get due reminders: only scoping and wip are read.
  */
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
@@ -10,14 +11,9 @@ import { reminderPayload } from './shared/reminderPayload';
 const PAGE = 100;
 const MAX_SCAN = 2000;
 const DUE_SOON_MS = 24 * 60 * 60 * 1000;
-
-function isPaused(status: string): boolean {
-  return status === 'on_hold' || status === 'deferred';
-}
-
-function isStopped(status: string): boolean {
-  return status === 'solved' || status === 'closed';
-}
+/** Overdue reminders still go out after a missed run or a short outage, up to a day late. */
+const OVERDUE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const OPEN_STATUS_KEYS = ['scoping', 'wip'];
 
 async function forEachRequest(
   base: admin.firestore.Query,
@@ -68,7 +64,18 @@ async function enqueueReminder(opts: {
   return true;
 }
 
-/** Every 15 minutes — due-soon and due reminders (once each via dedupe keys). */
+/** Reminder due for a request at `now`, or '' when none. Overdue only within the look-back window. */
+export function reminderKind(dueMs: number, now: number): '' | 'due' | 'due_soon' {
+  if (!Number.isFinite(dueMs) || dueMs <= 0) return '';
+  if (dueMs <= now) return now - dueMs <= OVERDUE_LOOKBACK_MS ? 'due' : '';
+  return dueMs - now <= DUE_SOON_MS ? 'due_soon' : '';
+}
+
+/**
+ * Every 15 minutes — due-soon and due reminders (once each via dedupe keys).
+ * Reads only open requests whose SLA falls inside [now - look-back, now + 24 h],
+ * so a request is read for about two days around its due date, not forever.
+ */
 export const processSlaReminders = onSchedule(
   {
     schedule: 'every 15 minutes',
@@ -78,29 +85,37 @@ export const processSlaReminders = onSchedule(
   },
   async () => {
     const now = Date.now();
+    const base = getDb()
+      .collection('requests')
+      .where('statusKey', 'in', OPEN_STATUS_KEYS)
+      .where('slaDueAt', '>=', admin.firestore.Timestamp.fromMillis(now - OVERDUE_LOOKBACK_MS))
+      .where('slaDueAt', '<=', admin.firestore.Timestamp.fromMillis(now + DUE_SOON_MS))
+      .orderBy('slaDueAt');
     let created = 0;
-    const scanned = await forEachRequest(
-      getDb().collection('requests').where('status', 'in', ['scoping', 'wip']),
-      async (doc) => {
+    let scanned = 0;
+    let last: admin.firestore.QueryDocumentSnapshot | undefined;
+    while (scanned < MAX_SCAN) {
+      const snap = await (last ? base.startAfter(last) : base).limit(PAGE).get();
+      for (const doc of snap.docs) {
+        scanned += 1;
         const data = doc.data();
-        const status = String(data.status || '');
-        if (isPaused(status) || isStopped(status)) return;
         const due = data.slaDueAt as admin.firestore.Timestamp | undefined;
-        if (!due || typeof due.toMillis !== 'function') return;
-        const dueMs = due.toMillis();
-        const ticketNumber = String(data.ticketNumber || doc.id);
-        const reminder = dueMs <= now ? 'due' : dueMs - now <= DUE_SOON_MS ? 'due_soon' : '';
-        if (!reminder) return;
+        const dueMs = due && typeof due.toMillis === 'function' ? due.toMillis() : 0;
+        const reminder = reminderKind(dueMs, now);
+        if (!reminder) continue;
         const ok = await enqueueReminder({
           requestId: doc.id,
-          ticketNumber,
+          ticketNumber: String(data.ticketNumber || doc.id),
           kind: `sla.${reminder}`,
           dedupeKey: `${doc.id}:sla:${reminder}:${dueMs}`,
           payload: reminderPayload(doc.id, data, reminder, `sla.${reminder}`),
         });
         if (ok) created += 1;
       }
-    );
+      if (snap.size < PAGE) break;
+      last = snap.docs[snap.size - 1];
+    }
+    if (scanned >= MAX_SCAN) logger.warn('sla_scan_capped', { scanned });
     logger.info('sla_reminders', { scanned, created });
   }
 );
@@ -117,7 +132,7 @@ export const processDeferralReviews = onSchedule(
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date());
     let created = 0;
     const scanned = await forEachRequest(
-      getDb().collection('requests').where('status', '==', 'deferred'),
+      getDb().collection('requests').where('statusKey', '==', 'deferred'),
       async (doc) => {
         const data = doc.data();
         const review = data.deferralReviewDate;
@@ -153,7 +168,7 @@ export const processWeeklyDigest = onSchedule(
   async () => {
     const scopingIds: string[] = [];
     await forEachRequest(
-      getDb().collection('requests').where('status', '==', 'scoping'),
+      getDb().collection('requests').where('statusKey', '==', 'scoping'),
       async (doc) => {
         scopingIds.push(doc.id);
       }
@@ -166,7 +181,7 @@ export const processWeeklyDigest = onSchedule(
       .limit(MAX_SCAN)
       .get();
     const solvedIds = solvedSnap.docs
-      .filter((d) => String(d.data().status || '') === 'solved')
+      .filter((d) => d.data().statusKey === 'solved')
       .map((d) => d.id);
 
     const digestKey = `digest:${new Date().toISOString().slice(0, 10)}`;

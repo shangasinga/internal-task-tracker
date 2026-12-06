@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BellIcon } from '@heroicons/react/24/outline';
-import { collection, doc, getDocs, query, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, orderBy, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../../firebaseConfig';
 import { formatTimestamp } from '../../utils/statusHelpers';
+
+const MAX_ITEMS = 20;
 
 export default function NotificationBell({ email }) {
   const navigate = useNavigate();
@@ -15,28 +17,31 @@ export default function NotificationBell({ email }) {
   const load = async () => {
     if (!email) return;
     try {
+      // Newest 20 only: notifications are never deleted, so reading them all grows forever.
       const snap = await getDocs(
-        query(collection(db, 'notifications'), where('recipientEmail', '==', email.toLowerCase()))
+        query(
+          collection(db, 'notifications'),
+          where('recipientEmail', '==', email.toLowerCase()),
+          orderBy('createdAt', 'desc'),
+          limit(MAX_ITEMS)
+        )
       );
-      const rows = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => {
-          const left = a.createdAt?.toMillis?.() || 0;
-          const right = b.createdAt?.toMillis?.() || 0;
-          return right - left;
-        })
-        .slice(0, 20);
-      setItems(rows);
+      setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setError('');
     } catch (err) {
       setError(err.message || 'Alerts could not be loaded.');
     }
   };
 
+  // Load on sign-in and each time the bell opens, not again when it closes.
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [email, open]);
+  }, [email]);
+  useEffect(() => {
+    if (open) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     const onClick = (event) => {

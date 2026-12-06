@@ -11,21 +11,32 @@ import { deliverOutboxEvent } from './outbox';
 export const OUTBOX_RETRY_BATCH_SIZE = 25;
 
 /**
- * Query pending/failed outbox items due for retry (bounded batch).
+ * Outbox items due for delivery (bounded batch): pending/failed items whose
+ * retry time has come, plus items stuck in `sending` because the function
+ * that held the lease crashed or timed out before releasing it.
  */
 export async function listOutboxRetryBatch(
   limit = OUTBOX_RETRY_BATCH_SIZE,
   now = new Date()
 ): Promise<string[]> {
-  const snap = await getDb()
-    .collection('webhookOutbox')
-    .where('status', 'in', ['pending', 'failed'])
-    .where('nextRetryAt', '<=', admin.firestore.Timestamp.fromDate(now))
-    .orderBy('nextRetryAt', 'asc')
-    .limit(limit)
-    .get();
-
-  return snap.docs.map((d) => d.id);
+  const at = admin.firestore.Timestamp.fromDate(now);
+  const outbox = getDb().collection('webhookOutbox');
+  const [due, stuck] = await Promise.all([
+    outbox
+      .where('status', 'in', ['pending', 'failed'])
+      .where('nextRetryAt', '<=', at)
+      .orderBy('nextRetryAt', 'asc')
+      .limit(limit)
+      .get(),
+    outbox
+      .where('status', '==', 'sending')
+      .where('leaseExpiresAt', '<=', at)
+      .orderBy('leaseExpiresAt', 'asc')
+      .limit(limit)
+      .get(),
+  ]);
+  const ids = [...stuck.docs, ...due.docs].map((d) => d.id);
+  return [...new Set(ids)].slice(0, limit);
 }
 
 async function runOutboxRetryBatch(): Promise<number> {
