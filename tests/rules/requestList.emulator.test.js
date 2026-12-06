@@ -20,9 +20,9 @@ const { fetchRequestListPage, countRequestList, countAssigneeHealth, searchTerms
 const { fetchUserAuditLogPage, countUserAuditLogs } = await import('../../src/lib/userService');
 const { fetchSimilarSolved } = await import('../../src/lib/firestore/similarRequests');
 
-const ME = 'me@example.com';
-const ADMIN = 'admin@example.com';
-const TEAM = ['amy@example.com', 'ben@example.com'];
+const ME = 'me@sunking.com';
+const ADMIN = 'admin@sunking.com';
+const TEAM = ['amy@sunking.com', 'ben@sunking.com'];
 const STATUSES = ['scoping', 'In Progress', 'on_hold', 'deferred', 'solved'];
 const DAY = 86400000;
 
@@ -66,7 +66,7 @@ describe('request list queries against Firestore', () => {
         await setDoc(doc(db, `requests/${data.ticketNumber}`), data);
       }
     });
-    holder.db = testEnv.authenticatedContext('me-uid', { email: ME }).firestore();
+    holder.db = testEnv.authenticatedContext('me-uid', { email: ME, email_verified: true }).firestore();
   });
 
   afterAll(async () => {
@@ -125,7 +125,7 @@ describe('request list queries against Firestore', () => {
   });
 
   it('falls back to "anyone except me" when the team is larger than 30', async () => {
-    const bigTeam = [...TEAM, ...Array.from({ length: 40 }, (_, i) => `person${i}@example.com`)];
+    const bigTeam = [...TEAM, ...Array.from({ length: 40 }, (_, i) => `person${i}@sunking.com`)];
     const filters = { view: 'others', me: ME, teammates: bigTeam };
     const others = await fetchRequestListPage(filters, null);
     expect(others.source).toBe('firestore');
@@ -143,7 +143,7 @@ describe('request list queries against Firestore', () => {
 
   it('pages the audit log 25 at a time, newest first, for an administrator', async () => {
     const memberDb = holder.db;
-    holder.db = testEnv.authenticatedContext('admin-uid', { email: ADMIN }).firestore();
+    holder.db = testEnv.authenticatedContext('admin-uid', { email: ADMIN, email_verified: true }).firestore();
     try {
       const first = await fetchUserAuditLogPage(null);
       expect(first.items).toHaveLength(25);
@@ -192,7 +192,7 @@ describe('request list queries against Firestore', () => {
     expect(solved.items.length).toBeGreaterThan(0);
     expect(solved.items.every((r) => r.status === 'Solved' && TEAM.includes(r.assigned_to))).toBe(true);
 
-    const bigTeam = { view: 'others', me: ME, teammates: Array.from({ length: 40 }, (_, i) => `p${i}@example.com`), month: '2026-11' };
+    const bigTeam = { view: 'others', me: ME, teammates: Array.from({ length: 40 }, (_, i) => `p${i}@sunking.com`), month: '2026-11' };
     const others = await fetchRequestListPage(bigTeam, null);
     expect(others.items.every((r) => TEAM.includes(r.assigned_to))).toBe(true);
     expect(await countRequestList(bigTeam)).toBe(others.items.length);

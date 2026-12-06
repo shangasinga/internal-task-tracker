@@ -2,8 +2,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Company accounts only. The login page also checks this, but the page can
+    // be bypassed with the public web API key, so the rules must enforce it.
+    // Google accounts are always verified; a password account must verify its email.
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower().matches('.*@(sunking|greenlightplanet)[.]com$');
     }
 
     function emailKey() {
@@ -86,6 +92,10 @@ service cloud.firestore {
       return isAuthenticated() && active(userDoc()) && roleName(userDoc()) != 'viewer';
     }
 
+    function USER_METRIC_KEYS() {
+      return ['email', 'updatedAt', 'totalAssigned', 'completed', 'inProgress'];
+    }
+
     function isTeamReport(docId) {
       return docId in ['markets', 'departments'];
     }
@@ -96,6 +106,30 @@ service cloud.firestore {
       return !('participants' in request.resource.data)
         || (request.resource.data.participants is list
             && request.resource.data.participants.size() <= 4);
+    }
+
+    // A browser-queued Zapier event: known destination, tied to an existing
+    // request, fresh delivery state, and no fields the delivery function owns.
+    function validClientOutboxEvent() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'schemaVersion', 'eventType', 'destination', 'kind', 'status', 'attempts', 'maxAttempts',
+          'eventId', 'requestId', 'ticketNumber', 'payload', 'createdAt', 'nextRetryAt',
+          'leaseOwner', 'leaseExpiresAt', 'lastError'
+        ])
+        && data.keys().hasAll(['destination', 'status', 'eventId', 'requestId', 'payload'])
+        && data.destination in ['confirmation', 'assignment', 'follow_up', 'requester_status']
+        && data.status == 'pending'
+        && data.get('attempts', 0) == 0
+        && data.get('maxAttempts', 5) is int && data.get('maxAttempts', 5) <= 5
+        && data.get('leaseOwner', null) == null
+        && data.get('leaseExpiresAt', null) == null
+        && data.get('nextRetryAt', request.time) == request.time
+        && data.eventId is string && data.eventId.size() <= 200
+        && data.payload is map && data.payload.size() <= 80
+        && data.requestId is string
+        && (exists(/databases/$(database)/documents/requests/$(data.requestId))
+            || exists(/databases/$(database)/documents/tasks/$(data.requestId)));
     }
 
     // --- users ---
@@ -113,7 +147,7 @@ service cloud.firestore {
     match /preEnrolledUsers/{email} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin();
-      allow delete: if isAdmin() || (emailKey() != '' && email.lower() == emailKey());
+      allow delete: if isAdmin() || (isAuthenticated() && email.lower() == emailKey());
     }
 
     // Append-only record of invites, role changes, and deactivations.
@@ -202,20 +236,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Legacy alias — prefer webhookOutbox
+    // Legacy alias — nothing writes here any more.
     match /outbox/{id} {
       allow read: if isAdmin() || canMutate();
-      allow create: if canMutate()
-        && request.resource.data.status == 'pending';
-      allow update, delete: if false;
+      allow write: if false;
     }
 
-    // Clients enqueue pending events; CF alone updates delivery state
+    // Clients enqueue pending events for a real request; CF alone updates delivery state.
+    // The digest and SLA reminders are created by scheduled functions only.
     match /webhookOutbox/{id} {
       allow read: if isAdmin() || canMutate();
-      allow create: if canMutate()
-        && request.resource.data.status == 'pending'
-        && request.resource.data.keys().hasAll(['destination', 'status', 'eventId']);
+      allow create: if canMutate() && validClientOutboxEvent();
       allow update, delete: if false;
     }
 
@@ -301,22 +332,34 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Nothing in the app reads or writes these any more.
     match /appMetrics/{docId} {
       allow read: if canReadApp();
-      allow write: if canMutate();
+      allow write: if false;
     }
 
-    // Client counters live here: metrics/app and metrics/user_{email}.
-    // metrics/markets and metrics/departments are written by the nightly job
-    // only, and are reports for Administrators and Members.
+    // metrics/app: request counters are kept by Cloud Functions; the browser
+    //   may only change the user and project counters, never `requests`.
+    // metrics/user_{email}: per-person counters, the listed keys only.
+    // metrics/categories, markets, departments: written by the nightly job only.
     match /metrics/{docId} {
       allow read: if (isTeamReport(docId) && canMutate()) || (!isTeamReport(docId) && canReadApp());
-      allow write: if !isTeamReport(docId) && canMutate();
+      allow create: if canMutate() && (
+        (docId == 'app' && request.resource.data.keys().size() <= 40)
+        || (docId.matches('user_.+') && request.resource.data.keys().hasOnly(USER_METRIC_KEYS()))
+      );
+      allow update: if canMutate() && (
+        (docId == 'app'
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requests', 'last30Days', 'version']))
+        || (docId.matches('user_.+')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(USER_METRIC_KEYS()))
+      );
+      allow delete: if false;
     }
 
     match /userMetrics/{userId} {
       allow read: if canReadApp();
-      allow write: if canMutate();
+      allow write: if false;
     }
 
     // Discarded PM collections: read-only archive; no new writes from clients

@@ -23,6 +23,9 @@ import { normalizeRole, ROLES } from '../../../constants/roles'
 import { useAuth } from '../../../hooks/AuthContext'
 import ButtonSpinner from '../../../components/shared/ButtonSpinner'
 
+/** Keep in step with isAuthenticated() in firestore.rules. */
+const ALLOWED_EMAIL_DOMAINS = ['sunking.com', 'greenlightplanet.com']
+
 function withTimeout(promise, ms, code = 'FIRESTORE_TIMEOUT') {
   return Promise.race([
     promise,
@@ -51,9 +54,9 @@ function Login() {
 
   const isValidEmail = (value) => {
     const normalized = (value || '').toLowerCase().trim()
-    if (!normalized.endsWith('@sunking.com')) {
+    if (!ALLOWED_EMAIL_DOMAINS.some((domain) => normalized.endsWith(`@${domain}`))) {
       setError(true)
-      setErrorMessage('Only @sunking.com email addresses are allowed.')
+      setErrorMessage('Only @sunking.com and @greenlightplanet.com email addresses are allowed.')
       return false
     }
     return true

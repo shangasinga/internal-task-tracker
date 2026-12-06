@@ -209,7 +209,9 @@ export async function queueZapierEvent(eventType, data = {}) {
     timestamp: new Date().toISOString(),
     ...flatData,
   };
-  const eventId = `${eventType}:${data.taskId || data.requestId || data.row_id || 'x'}:${Date.now()}`;
+  // Every queued event names its request: the rules reject events that do not.
+  const requestId = data.taskId || data.requestId || data.task_id || null;
+  const eventId = `${eventType}:${requestId || data.row_id || 'x'}:${Date.now()}`;
   const destination = mapEventToOutboxKind(eventType);
 
   await addDoc(collection(db, 'webhookOutbox'), {
@@ -221,7 +223,7 @@ export async function queueZapierEvent(eventType, data = {}) {
     attempts: 0,
     maxAttempts: 5,
     eventId,
-    requestId: data.taskId || data.requestId || null,
+    requestId,
     ticketNumber: data.ticketNumber || data.row_id || null,
     payload,
     createdAt: serverTimestamp(),
