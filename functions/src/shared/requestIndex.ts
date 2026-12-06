@@ -13,9 +13,17 @@ export interface RequestIndexFields {
   assigneeKey: string;
   classKey: 'project' | 'task';
   searchKeywords: string[];
+  topicWords: string[];
 }
 
-const MAX_KEYWORDS = 500;
+/**
+ * Search box keywords stay small: each one is an index entry in every
+ * composite index that includes searchKeywords (32 of them), and Firestore
+ * rejects a write once a document passes 40,000 index entries.
+ */
+const MAX_KEYWORDS = 100;
+const MAX_TOPIC_WORDS = 40;
+const MAX_TOPIC_WORD = 15;
 const MIN_PREFIX = 2;
 const MAX_PREFIX = 15;
 const STOP_WORDS = new Set([
@@ -80,6 +88,17 @@ function addWithPrefixes(out: Set<string>, token: string) {
   out.add(token);
 }
 
+/** "jane.doe-k@x.com" -> "jane doe k": the requester's name as written in their email. */
+function nameFromEmail(email: string): string {
+  return email.includes('@') ? email.split('@')[0].replace(/[._-]+/g, ' ') : '';
+}
+
+/**
+ * Search box keywords: request ID, requester (email and name), systems and
+ * department, each word with its prefixes so partial typing matches. The
+ * assignee email is kept whole (no prefixes) so searching an email still works.
+ * Description and title words are not searchable here; they live in topicWords.
+ */
 export function buildSearchKeywords(data: Record<string, unknown>): string[] {
   const out = new Set<string>();
   const ticket = text(data.ticketNumber || data.row_id).toLowerCase().trim();
@@ -95,22 +114,13 @@ export function buildSearchKeywords(data: Record<string, unknown>): string[] {
 
   const sources = [
     ticket,
-    data.title,
-    data.requestType,
-    data.improvement_type,
-    data.type,
+    data.requesterName,
+    nameFromEmail(requester),
     data.systems,
     data.systems_involved,
     data.systemsInvolved,
     data.department,
     data.departments,
-    data.countries,
-    data.categoryName,
-    data.categoryTag,
-    assignee !== 'unassigned' ? assignee : '',
-    requester,
-    data.description,
-    data.improvement_description,
   ];
   for (const source of sources) {
     for (const token of searchTokens(text(source))) {
@@ -121,6 +131,39 @@ export function buildSearchKeywords(data: Record<string, unknown>): string[] {
   return [...out].slice(0, MAX_KEYWORDS).sort();
 }
 
+/** Words ignored when matching similar requests. Keep in step with src/lib/firestore/similarRequests.js. */
+export const TOPIC_IGNORED = new Set([
+  'the', 'and', 'for', 'to', 'of', 'in', 'on', 'is', 'be', 'with', 'by', 'at', 'or', 'as', 'it', 'this', 'that',
+  'from', 'are', 'we', 'our', 'will', 'can', 'so', 'if', 'all', 'into', 'not', 'request', 'requests', 'need',
+  'needs', 'please', 'kindly', 'team', 'would', 'like', 'new', 'update', 'issue', 'help', 'also', 'able', 'have',
+  'has', 'there', 'when', 'which', 'they', 'them', 'their', 'should', 'could', 'been', 'being', 'more', 'some',
+  'other', 'using', 'used', 'use', 'via', 'per', 'etc', 'want', 'make', 'get', 'you', 'your', 'any', 'one',
+]);
+
+function topicWordsOf(value: unknown): string[] {
+  return text(value)
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 3 && !TOPIC_IGNORED.has(word) && !/^\d+$/.test(word))
+    .map((word) => word.slice(0, MAX_TOPIC_WORD));
+}
+
+/**
+ * Whole words saying what a request is about, for "similar solved requests":
+ * title, type and systems first, then description words, longest first.
+ */
+export function buildTopicWords(data: Record<string, unknown>): string[] {
+  const primary = [
+    ...topicWordsOf(data.title),
+    ...topicWordsOf(data.requestType || data.type || data.improvement_type),
+    ...topicWordsOf(data.systems || data.systems_involved || data.systemsInvolved),
+  ];
+  const secondary = topicWordsOf(data.description || data.improvement_description).sort((a, b) => b.length - a.length);
+  return [...new Set([...primary, ...secondary])].slice(0, MAX_TOPIC_WORDS).sort();
+}
+
 export function requestIndexFields(data: Record<string, unknown>): RequestIndexFields {
   return {
     statusKey: statusKeyOf(data.status || data.request_status),
@@ -128,6 +171,7 @@ export function requestIndexFields(data: Record<string, unknown>): RequestIndexF
     assigneeKey: assigneeKeyOf(data),
     classKey: classKeyOf(data),
     searchKeywords: buildSearchKeywords(data),
+    topicWords: buildTopicWords(data),
   };
 }
 
@@ -136,7 +180,11 @@ export function indexChanged(data: Record<string, unknown>, next: RequestIndexFi
   if (data.priorityKey !== next.priorityKey) return true;
   if (data.assigneeKey !== next.assigneeKey) return true;
   if (data.classKey !== next.classKey) return true;
-  const current = Array.isArray(data.searchKeywords) ? data.searchKeywords : [];
-  if (current.length !== next.searchKeywords.length) return true;
-  return next.searchKeywords.some((word, i) => current[i] !== word);
+  return listChanged(data.searchKeywords, next.searchKeywords) || listChanged(data.topicWords, next.topicWords);
+}
+
+function listChanged(stored: unknown, next: string[]): boolean {
+  const current = Array.isArray(stored) ? stored : [];
+  if (current.length !== next.length) return true;
+  return next.some((word, i) => current[i] !== word);
 }

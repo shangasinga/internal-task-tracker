@@ -31,6 +31,7 @@ function seedRequest(i) {
   const data = {
     ticketNumber: `REQ-2026-${String(i + 1).padStart(6, '0')}`,
     description: i === 7 ? 'Automate stock reconciliation for Kenya warehouses' : `Request number ${i + 1}`,
+    ...(i === 7 ? { requesterEmail: 'jane.wanjiru@sunking.com', systems: ['NetSuite'], department: 'Finance' } : {}),
     status: STATUSES[i % STATUSES.length],
     priority: i % 4 === 0 ? 'high' : 'medium',
     submittedAt: Timestamp.fromMillis(Date.UTC(2026, 9, 1, 12) + i * DAY),
@@ -111,8 +112,14 @@ describe('request list queries against Firestore', () => {
   });
 
   it('searches the keyword index, including ticket numbers and multiple words', async () => {
-    const byWords = await fetchRequestListPage({ view: 'all', terms: searchTerms('kenya reconcil') }, null);
+    const byWords = await fetchRequestListPage({ view: 'all', terms: searchTerms('wanjiru netsui') }, null);
     expect(byWords.items.map((r) => r.ticketNumber)).toEqual(['REQ-2026-000008']);
+
+    const byDepartment = await fetchRequestListPage({ view: 'all', terms: searchTerms('financ') }, null);
+    expect(byDepartment.items.map((r) => r.ticketNumber)).toEqual(['REQ-2026-000008']);
+
+    const notDescription = await fetchRequestListPage({ view: 'all', terms: searchTerms('reconciliation') }, null);
+    expect(notDescription.items).toHaveLength(0);
 
     const byTicket = await fetchRequestListPage({ view: 'all', terms: searchTerms('REQ-2026-000042') }, null);
     expect(byTicket.items.map((r) => r.ticketNumber)).toEqual(['REQ-2026-000042']);

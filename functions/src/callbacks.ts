@@ -6,7 +6,7 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { getDb, admin } from './shared/admin';
-import { readCallbackSecret } from './shared/secrets';
+import { readCallbackSecret, zapCallbackSecret } from './shared/secrets';
 
 function assertCallbackAuth(req: {
   get: (h: string) => string | undefined;
@@ -110,6 +110,7 @@ export const zapierCallback = onRequest(
   {
     region: 'us-central1',
     invoker: 'public',
+    secrets: [zapCallbackSecret],
   },
   async (req, res) => {
     if (req.method !== 'POST') {

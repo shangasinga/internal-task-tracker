@@ -106,7 +106,7 @@ function MyWork() {
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search ticket, title, system…"
+                placeholder="Search ticket, requester, system, department…"
                 aria-label="Search my requests"
                 className="form-input h-9 !py-0 !pl-10 !text-sm"
               />

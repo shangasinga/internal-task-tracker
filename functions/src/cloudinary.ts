@@ -8,6 +8,7 @@ import { logger } from 'firebase-functions';
 import type { Request } from 'firebase-functions/v2/https';
 import { getAuth, getDb } from './shared/admin';
 import { APP_ORIGINS } from './shared/cors';
+import { cloudinaryApiSecret, readSecret } from './shared/secrets';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -46,7 +47,7 @@ function signParams(params: Record<string, string | number>, apiSecret: string):
 
 function cloudinaryConfig(): { apiSecret: string; cloudName: string; apiKey: string; folder: string } {
   return {
-    apiSecret: process.env.CLOUDINARY_API_SECRET || '',
+    apiSecret: readSecret(cloudinaryApiSecret, 'CLOUDINARY_API_SECRET'),
     cloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
     apiKey: process.env.CLOUDINARY_API_KEY || '',
     folder: process.env.CLOUDINARY_UPLOAD_FOLDER || 'automation-requests',
@@ -110,6 +111,7 @@ export const cloudinarySign = onRequest(
     invoker: 'public',
     cors: APP_ORIGINS,
     timeoutSeconds: 30,
+    secrets: [cloudinaryApiSecret],
   },
   async (req, res) => {
     if (req.method !== 'POST') {
@@ -158,6 +160,7 @@ export const cloudinaryDelete = onRequest(
     invoker: 'public',
     cors: APP_ORIGINS,
     timeoutSeconds: 30,
+    secrets: [cloudinaryApiSecret],
   },
   async (req, res) => {
     if (req.method !== 'POST') {

@@ -85,3 +85,35 @@ Status column: **open**, **fixed (batch A/C)**, or **decision** (needs product i
 - Notification badge only refreshes when the bell is opened.
 - Side panel waits for full history before showing.
 - Persistent cache keeps request data on shared machines; consider clearing on sign-out.
+
+## Changes made (batches A and C)
+
+Batch A — commit `dd74f26`. Batch C — rules commit `b245053` and the keyword/secrets commit after it.
+
+### Search keywords (`searchKeywords`, request list and My Work search box)
+Chosen with the product owner: **request ID, requester, systems, department**.
+
+| Source field | Stored as |
+|---|---|
+| `ticketNumber` / `row_id` | Full ID (`req-2026-000014`) and the serial number (`14`) |
+| `requesterEmail` / `requestor` / `requestedBy` | Full email, plus each name part from the email (`jane`, `wanjiru`) with prefixes |
+| `requesterName` (if present) | Each word with prefixes |
+| `systems` / `systems_involved` / `systemsInvolved` | Each word with prefixes (`net`, `nets`, … `netsuite`) |
+| `department` / `departments` | Each word with prefixes |
+| Assignee email | Full email only, no prefixes (so searching an email keeps working) |
+
+Capped at 100 entries (was 500). No longer searchable: description, title, request type, countries, category.
+Worst case is now ~3,200 index entries per request across the 32 keyword indexes (limit 40,000), so all filter + search combinations were kept.
+
+### Topic words (`topicWords`, similar solved requests only)
+Up to 40 whole words (no prefixes) from title, request type, systems, then description (longest first), minus common words.
+Used only by `fetchSimilarSolved` with one index (`statusKey`, `topicWords`, `submittedAt desc`).
+
+### Secrets
+`ZAP_CALLBACK_SECRET` and `CLOUDINARY_API_SECRET` are now Secret Manager secrets bound with `defineSecret`, like `FORM_INGESTION_SECRET`. Plain env values are used only by the emulator.
+
+### Deploy notes
+1. `firebase functions:secrets:set ZAP_CALLBACK_SECRET` and `... CLOUDINARY_API_SECRET` before deploying functions; remove both names from `functions/.env*` files that deploy.
+2. Deploy indexes first and wait until they finish building: `firebase deploy --only firestore:indexes`.
+3. Deploy rules and functions, then press **Recount now** in Settings (or wait for the nightly job) so every request gets the new `searchKeywords` and `topicWords`. Until then, similar requests shows nothing and search uses the old keywords.
+4. Rules now require a verified `@sunking.com` or `@greenlightplanet.com` email. Google accounts are always verified; an email/password account must verify its email first.

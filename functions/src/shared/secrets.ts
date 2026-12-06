@@ -5,10 +5,12 @@ import { defineSecret } from 'firebase-functions/params';
  * Zapier destination URLs stay server-side only — never in client/Vite bundles.
  */
 export const formIngestionSecret = defineSecret('FORM_INGESTION_SECRET');
+export const zapCallbackSecret = defineSecret('ZAP_CALLBACK_SECRET');
+export const cloudinaryApiSecret = defineSecret('CLOUDINARY_API_SECRET');
 
-/** Local and emulator value. Not a Secret Manager param, so ingest deploy does not require it. */
+/** Bound in zapierCallback; process.env is the emulator/local fallback. */
 export function readCallbackSecret(): string {
-  return process.env.ZAP_CALLBACK_SECRET || '';
+  return readSecret(zapCallbackSecret, 'ZAP_CALLBACK_SECRET');
 }
 
 /** Prefer bound secret; fall back to process.env for emulator/local. */

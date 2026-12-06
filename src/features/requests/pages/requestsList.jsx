@@ -250,7 +250,7 @@ function RequestList() {
               type="search"
               value={searchItem}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search ticket, title, system, person…"
+              placeholder="Search ticket, requester, system, department…"
               aria-label="Search requests"
               className="form-input sm:max-w-xs"
             />

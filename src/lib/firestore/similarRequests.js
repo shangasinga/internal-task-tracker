@@ -11,7 +11,8 @@ const MIN_SCORE = 2;
 const MAX_LINKS = 3;
 const MAX_WORD = 15;
 
-const IGNORED = new Set([
+/** Keep in step with TOPIC_IGNORED in functions/src/shared/requestIndex.ts. */
+export const IGNORED = new Set([
   'the', 'and', 'for', 'to', 'of', 'in', 'on', 'is', 'be', 'with', 'by', 'at', 'or', 'as', 'it', 'this', 'that',
   'from', 'are', 'we', 'our', 'will', 'can', 'so', 'if', 'all', 'into', 'not', 'request', 'requests', 'need',
   'needs', 'please', 'kindly', 'team', 'would', 'like', 'new', 'update', 'issue', 'help', 'also', 'able', 'have',
@@ -93,7 +94,7 @@ export async function fetchSimilarSolved(row) {
     query(
       collection(db, 'requests'),
       where('statusKey', '==', 'solved'),
-      where('searchKeywords', 'array-contains-any', words.all),
+      where('topicWords', 'array-contains-any', words.all),
       orderBy('submittedAt', 'desc'),
       limit(CANDIDATES)
     )
@@ -108,7 +109,7 @@ export async function fetchSimilarSolved(row) {
       solver: String(data.assigned_to || data.assignedTo || '').toLowerCase(),
       solvedMillis: millis(data.solvedAt) || millis(data.updated_at),
       links: documentationLinks(data.implementationDocumentation),
-      keywords: Array.isArray(data.searchKeywords) ? data.searchKeywords : [],
+      keywords: Array.isArray(data.topicWords) ? data.topicWords : [],
     };
   });
   return rankSimilar(row, candidates, words);
