@@ -18,7 +18,7 @@ Status column: **open**, **fixed (batch A/C)**, or **decision** (needs product i
 ### Can break
 | # | Sev | Issue | Where | Status |
 |---|---|---|---|---|
-| 1 | High | Nightly `backfillRequestIndex()` loads every full request (descriptions, up to 500 keywords) into 256 MiB / 180 s, then three more full scans. Fails at a few thousand requests. | `functions/src/requestIndex.ts`, `dashboardMetrics.ts` | open (batch B) |
+| 1 | High | Nightly `backfillRequestIndex()` loads every full request (descriptions, up to 500 keywords) into 256 MiB / 180 s, then three more full scans. Fails at a few thousand requests. | `functions/src/requestIndex.ts`, `dashboardMetrics.ts` | fixed (batch B): one paged pass, selected fields only |
 | 2 | High | 32 of 69 composite indexes include `searchKeywords` (≤500 values) → ~16k index entries per request; Firestore rejects writes over 40k. One more filter dimension doubles it. | `firestore.indexes.json` | fixed (batch C) |
 | 3 | Med | Outbox event left in `sending` after a crash is never retried (retry query only takes `pending`/`failed`). | `outbox.ts`, `scheduler.ts` | fixed (batch A) |
 | 4 | Med | `ZAP_CALLBACK_SECRET` and Cloudinary secret read from plain env, not bound with `defineSecret`; `secrets:set` never reaches the function. | `shared/secrets.ts`, `callbacks.ts`, `cloudinary.ts` | fixed (batch C) |
@@ -38,7 +38,7 @@ Status column: **open**, **fixed (batch A/C)**, or **decision** (needs product i
 | Driver | Fix | Status |
 |---|---|---|
 | SLA job every 15 min reads every open request (+1 read per overdue request per run) | Query `statusKey` + `slaDueAt` window | fixed (batch A) |
-| Nightly 4 full scans (+ on-demand recount) | `select()` in backfill, single scan | open (batch B) |
+| Nightly 4 full scans (+ on-demand recount) | `select()` in backfill, single scan | fixed (batch B) |
 | Keyword index storage (~16k entries/request) | Fewer indexes, fewer keywords | fixed (batch C) |
 | Every request save runs 4 function invocations | Merge the two triggers | open |
 | Outbox, raw payloads, audit events never expire | Firestore TTL on sent outbox events | open |
@@ -67,7 +67,7 @@ Status column: **open**, **fixed (batch A/C)**, or **decision** (needs product i
 |---|---|---|---|---|
 | 1 | High | Any error whose message contains "index" triggers a download of up to 2,000 full requests per user (lists, counts, My Work). | `src/lib/firestore/requestList.js` | fixed (batch A) |
 | 2 | Med | Dashboard "Assigned to me" uses legacy fields; "High priority" fetches 12 then filters out closed, can show none. | `src/features/dashboard/Dashboard.jsx` | fixed (batch A) |
-| 3 | Med | Per-user counters check `done`/`in_progress`, never match `solved`/`wip`; `totalAssigned` only grows. | `src/lib/taskService.js` | open (batch B) |
+| 3 | Med | Per-user counters check `done`/`in_progress`, never match `solved`/`wip`; `totalAssigned` only grows. | `src/lib/taskService.js` | fixed (batch B): unused per-user counters removed |
 | 4 | Med | Filtered lists lag a save until the index trigger rewrites `statusKey` etc. | `src/lib/taskService.js` | open |
 | 5 | Low | Status normalised in five places with different rules. | `taskConstants.js`, `metrics.js`, `requestIndex.ts`, `dashboardMetrics.ts` | open (batch B) |
 | 6 | Low | Status Zapier event sent from the browser after the save; failures only in console. | `src/lib/taskService.js` | open |
@@ -76,7 +76,7 @@ Status column: **open**, **fixed (batch A/C)**, or **decision** (needs product i
 | Driver | Fix | Status |
 |---|---|---|
 | Notification bell reads all of a user's notifications on every open/close | `orderBy createdAt desc, limit 20` | fixed (batch A) |
-| Side panel reads 4 unbounded subcollections + uncached categories on every open | Limit, page, cache | open (batch B) |
+| Side panel reads 4 unbounded subcollections + uncached categories on every open | Limit, page, cache | fixed (batch B): newest 100 per history type, categories cached |
 | Each status change: 5 writes + 4 function runs + Zapier | Drop duplicate writes / dead counters | open |
 | Download-all fallback | Narrow to missing-index errors | fixed (batch A) |
 

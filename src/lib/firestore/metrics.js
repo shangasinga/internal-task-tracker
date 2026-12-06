@@ -89,10 +89,6 @@ export function getAppMetricsRef() {
   return doc(db, 'metrics', 'app');
 }
 
-export function getUserMetricsRef(email) {
-  const key = String(email || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
-  return doc(db, 'metrics', `user_${key}`);
-}
 
 export async function ensureAppMetrics() {
   const ref = getAppMetricsRef();
@@ -176,15 +172,6 @@ export function priorityDeltas(fromPriority, toPriority) {
   return deltas;
 }
 
-export function bumpUserMetrics(batch, email, deltas) {
-  if (!email) return;
-  const ref = getUserMetricsRef(email);
-  const updates = { email, updatedAt: serverTimestamp() };
-  Object.entries(deltas).forEach(([key, value]) => {
-    if (value !== 0) updates[key] = increment(value);
-  });
-  batch.set(ref, updates, { merge: true });
-}
 
 const RECOMPUTE_URL = 'https://us-central1-bms-task-mgt.cloudfunctions.net/recomputeMetricsNow';
 

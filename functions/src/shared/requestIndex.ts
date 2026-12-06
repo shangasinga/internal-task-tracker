@@ -31,6 +31,21 @@ const STOP_WORDS = new Set([
   'this', 'that', 'from', 'are', 'we', 'our', 'will', 'can', 'so', 'if', 'all', 'into', 'not',
 ]);
 
+/**
+ * Every request field the derived fields and status token are computed from,
+ * plus the derived fields themselves (to detect changes). The nightly pass
+ * loads only these. A test checks this list covers what the code reads.
+ */
+export const INDEX_SOURCE_FIELDS = [
+  'status', 'request_status', 'priority', 'request_priority',
+  'assigned_to', 'assignedTo', 'assignment',
+  'classification', 'derivedClassification', 'timeRequirementDays', 'estimated_closure_days',
+  'ticketNumber', 'row_id', 'requesterEmail', 'requestor', 'requestedBy', 'requesterName',
+  'systems', 'systems_involved', 'systemsInvolved', 'department', 'departments',
+  'title', 'requestType', 'type', 'improvement_type', 'description', 'improvement_description',
+  'statusToken', 'statusKey', 'priorityKey', 'assigneeKey', 'classKey', 'searchKeywords', 'topicWords',
+];
+
 export function statusKeyOf(status: unknown): StatusKey {
   const raw = String(status || '')
     .trim()

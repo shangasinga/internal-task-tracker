@@ -9,7 +9,6 @@ import {
   getRequestPriority,
   getIntakeDocRef,
 } from "../../../../utils/requestUtils";
-import { bumpUserMetrics } from "../../../../lib/firestore/metrics";
 import { normalizeTaskStatus } from "../../../../constants/taskConstants";
 import { PRIORITIES } from "../../../../constants/catalog";
 import ModalShell from "../../../../components/shared/ModalShell";
@@ -154,20 +153,6 @@ function UpdateRequestStatus({ onClose, row, onSuccess }) {
         user: currentUser?.email || '',
         timestamp: serverTimestamp(),
       });
-
-      if (row.assigned_to) {
-        if (newStatus === 'done' && prevStatus !== 'done' && prevStatus !== 'Done') {
-          bumpUserMetrics(batch, row.assigned_to, { completed: 1 });
-        }
-        if (
-          (newStatus === 'in_progress' || newStatus === 'In progress') &&
-          prevStatus !== 'in_progress' &&
-          prevStatus !== 'In progress' &&
-          prevStatus !== 'WIP'
-        ) {
-          bumpUserMetrics(batch, row.assigned_to, { inProgress: 1 });
-        }
-      }
 
       await batch.commit();
       // await updateRequestStatus(closureData);

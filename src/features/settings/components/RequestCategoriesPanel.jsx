@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
+import { useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, TagIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { db } from '../../../../firebaseConfig';
 import { useAuth } from '../../../hooks/AuthContext';
@@ -33,6 +34,7 @@ function addedOn(value) {
 
 export default function RequestCategoriesPanel() {
   const { currentUser } = useAuth();
+  const queryClient = useQueryClient();
   const [items, setItems] = useState([]);
   const [usage, setUsage] = useState({});
   const [name, setName] = useState('');
@@ -75,6 +77,7 @@ export default function RequestCategoriesPanel() {
     setSaving(true);
     try {
       setItems(await addRequestCategory(name, currentUser?.email));
+      queryClient.invalidateQueries({ queryKey: ['requestCategories'] });
       setName('');
     } catch (err) {
       setError(err.message || 'Category could not be saved.');
@@ -89,6 +92,7 @@ export default function RequestCategoriesPanel() {
     setError('');
     try {
       setItems(await removeRequestCategory(retireTarget.tag, currentUser?.email));
+      queryClient.invalidateQueries({ queryKey: ['requestCategories'] });
       setRetireTarget(null);
     } catch (err) {
       setError(err.message || 'Category could not be deleted.');

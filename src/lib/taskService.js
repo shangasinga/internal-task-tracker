@@ -24,7 +24,6 @@ import {
 import { normalizeIntakeDoc, checkConversionCriteria } from './taskAdapter';
 import { queueZapierEvent, notifyAssignmentZapier, notifyStatusZapier } from './zapier';
 import { getIntakeDocRef, canonicalRequestFields, getRequestStatus, getRequestPriority, preferCanonicalIntake, intakeCollectionName, slaFieldsFromDays } from '../utils/requestUtils';
-import { bumpUserMetrics } from './firestore/metrics';
 import { normalizeImplementationDocumentation } from '../constants/implementationDocs';
 import {
   validateImplementationDocumentation,
@@ -284,9 +283,18 @@ function mapCommunication(d) {
   };
 }
 
-async function readSubcollection(parentRef, name) {
-  const snap = await getDocs(collection(parentRef, name));
-  return snap.docs;
+/**
+ * The newest `max` entries of one history subcollection, by its date field.
+ * Every writer sets that field; if the ordered read fails, read them all.
+ */
+async function readSubcollection(parentRef, name, dateField, max) {
+  try {
+    const snap = await getDocs(query(collection(parentRef, name), orderBy(dateField, 'desc'), limit(max)));
+    return snap.docs;
+  } catch {
+    const snap = await getDocs(collection(parentRef, name));
+    return snap.docs;
+  }
 }
 
 /** One extra activity read so events saved on the legacy copy still show. */
@@ -295,7 +303,9 @@ async function readSiblingActivity(row) {
   if (!id) return [];
   const sibling = intakeCollectionName(row) === 'requests' ? 'tasks' : 'requests';
   try {
-    const snap = await getDocs(collection(doc(db, sibling, id), 'activity'));
+    const snap = await getDocs(
+      query(collection(doc(db, sibling, id), 'activity'), orderBy('timestamp', 'desc'), limit(50))
+    );
     return snap.docs.map((d) => ({ id: `legacy-${d.id}`, ...d.data() }));
   } catch {
     return [];
@@ -303,13 +313,13 @@ async function readSiblingActivity(row) {
 }
 
 /** Workflow activity, audit events, and messages, newest first. */
-export async function fetchIntakeActivity(row, maxItems = 200) {
+export async function fetchIntakeActivity(row, maxItems = 100) {
   if (!row?.id) return [];
   const parentRef = getIntakeDocRef(db, row);
   const [activityDocs, auditDocs, commDocs, siblingActivity] = await Promise.all([
-    readSubcollection(parentRef, 'activity'),
-    readSubcollection(parentRef, 'auditEvents'),
-    readSubcollection(parentRef, 'communications'),
+    readSubcollection(parentRef, 'activity', 'timestamp', maxItems),
+    readSubcollection(parentRef, 'auditEvents', 'createdAt', maxItems),
+    readSubcollection(parentRef, 'communications', 'createdAt', maxItems),
     readSiblingActivity(row),
   ]);
   return [
@@ -391,7 +401,6 @@ export async function assignIntakeTask({
     user: currentUserEmail || '',
     timestamp: serverTimestamp(),
   });
-  bumpUserMetrics(batch, assignedTo, { totalAssigned: 1 });
   await batch.commit();
   await notifyRecipient({
     recipientEmail: assignedTo,
@@ -534,17 +543,6 @@ export async function updateIntakeTaskStatus({
     timestamp: serverTimestamp(),
   });
   const assignee = row.assigned_to || row.assignedTo;
-  if (assignee) {
-    if (status === 'done' && prevStatus !== 'done' && prevStatus !== 'Done') {
-      bumpUserMetrics(batch, assignee, { completed: 1 });
-    }
-    if (
-      (status === 'in_progress' || status === 'In progress') &&
-      !['in_progress', 'In progress', 'WIP'].includes(prevStatus)
-    ) {
-      bumpUserMetrics(batch, assignee, { inProgress: 1 });
-    }
-  }
   await batch.commit();
   await notifyRecipient({
     recipientEmail: assignee,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { fetchRequestDetail } from '../../../../lib/firestore/requestRepository';
 import {
   ClipboardDocumentListIcon,
@@ -124,7 +125,13 @@ export default function TaskSidePanel({
   const [categoryTag, setCategoryTag] = useState(
     typeof row?.categoryTag === 'string' && row.categoryTag !== 'other' ? row.categoryTag : ''
   );
-  const [categories, setCategories] = useState([]);
+  // One shared read of the category list, cached across panel opens.
+  const categoriesQuery = useQuery({
+    queryKey: ['requestCategories'],
+    queryFn: fetchRequestCategories,
+    staleTime: 5 * 60 * 1000,
+  });
+  const categories = categoriesQuery.data || [];
   const selectedCategory = categories.find((item) => item.tag === categoryTag);
   const categoryPayload = {
     categoryTag: categoryTag || '',
@@ -163,19 +170,6 @@ export default function TaskSidePanel({
     setDocErrors({});
   }, [row?.id, row?.status, row?.request_status, row?.implementationDocumentation, row?.categoryTag]);
 
-  useEffect(() => {
-    let mounted = true;
-    fetchRequestCategories()
-      .then((items) => {
-        if (mounted) setCategories(items);
-      })
-      .catch(() => {
-        if (mounted) setCategories([]);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [row?.id]);
 
   useEffect(() => {
     if (!row?.id) return;

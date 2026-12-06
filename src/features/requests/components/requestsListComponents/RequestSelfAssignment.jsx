@@ -3,7 +3,6 @@ import { UserPlusIcon } from "@heroicons/react/24/outline";
 import { useAuth } from "../../../../hooks/AuthContext";
 import { writeBatch, serverTimestamp, collection, doc } from "firebase/firestore";
 import { db } from "../../../../../firebaseConfig";
-import { bumpUserMetrics } from "../../../../lib/firestore/metrics";
 import { useActiveUsers, usersToSelectOptions } from "../../../../hooks/useActiveUsers";
 import { getIntakeDocRef } from "../../../../utils/requestUtils";
 import { queueZapierEvent } from "../../../../lib/zapier";
@@ -90,7 +89,6 @@ function RequestSelfAssignment({ onClose, row, onSuccess }) {
         timestamp: serverTimestamp(),
       });
 
-      bumpUserMetrics(batch, assigneeData.assigned_to, { totalAssigned: 1 });
       await batch.commit();
 
       await queueZapierEvent("task_assigned", {

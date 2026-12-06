@@ -36,3 +36,10 @@ Static code review of `src/features`, `src/components`, `src/layout`, December 2
 - **Bulk selection is per page;** add "select all N matching" for larger clean-ups, with progress while it runs.
 - **Settings:** no screen for the fallback triage owner or routing rules, which intake reads (see part 1).
 - **Quieter list subtitle:** "Welcome back, Name" on a working list adds noise.
+
+## Fixed (commit 7f2d9e6)
+- #1 Due date moves only when the estimated days change, or when a running request has none (option a).
+- #2 Overdue only for Scoping/WIP past due; due dates read `slaDueAt` first, like reminders and counts.
+- #3 My Work: Active tab reads the whole active queue (cap 300) ordered by urgency and due date; Solved tab is paged.
+- #4 Side panel reloads the request after each save.
+- #6 Days required only for Scoping and WIP.
