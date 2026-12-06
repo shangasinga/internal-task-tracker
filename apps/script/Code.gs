@@ -12,6 +12,10 @@
  *   TEAM_NOTIFY_EMAIL        group recipient (default: bms@sunking.com)
  *   TEAM_NOTIFY_FROM_NAME    From display name (default: "BMS Automation Intake")
  *
+ * The group address is the To recipient; the form requester is CC'd on
+ * successful ingestion so they can see the request reached the team. Failure
+ * alerts stay team-only — they contain internal error detail.
+ *
  * The notification is sent by MailApp as the account that owns the form-submit
  * trigger, so install/authorize this script under bms.scripts@sunking.com for
  * the sender address to match. MailApp only sets the display name via `name`;
@@ -130,9 +134,13 @@ function notifyBmsTeam_(config, ctx) {
     var fields = ctx.fields || {};
     var ingest = ctx.ingest || { ok: false };
     var ticket = ingest.ticketNumber || '';
+    var requester = asText_(ctx.requesterEmail);
     var requestType = asText_(fields.requestType) || 'Automation request';
     var subject = ingest.ok
-      ? 'New request ' + (ticket ? ticket + ' — ' : '') + truncate_(requestType, 60)
+      ? 'New request ' +
+        (ticket ? ticket + ' — ' : '') +
+        truncate_(requestType, 40) +
+        (requester ? ' (' + requester + ')' : '')
       : 'INGESTION FAILED — form submission ' + ctx.sourceResponseId;
 
     var rows = [
@@ -170,13 +178,19 @@ function notifyBmsTeam_(config, ctx) {
     }
     if (ingest.error) html += '<p><b>Ingest error:</b> ' + escapeHtml_(ingest.error) + '</p>';
 
-    MailApp.sendEmail({
+    var mailParams = {
       to: config.notifyEmail,
       name: config.notifyFromName,
       subject: '[BMS Tracker] ' + subject,
       htmlBody: html,
       body: text,
-    });
+    };
+    // Keep the requester in the loop — but only on success. Failure alerts
+    // carry internal error detail and stay team-only.
+    if (ingest.ok && requester && requester.toLowerCase() !== String(config.notifyEmail).toLowerCase()) {
+      mailParams.cc = requester;
+    }
+    MailApp.sendEmail(mailParams);
   } catch (err) {
     console.error('notifyBmsTeam failed: ' + String((err && err.message) || err));
   }
